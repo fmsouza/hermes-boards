@@ -267,17 +267,15 @@ def response_cmd(profile: str, job_id: str, run: str | None) -> dict:
     t = run_time(chosen)
     return {
         "ok": True,
-        "data": {
-            "text": text,
-            "markdown": True,
-            "job": job_id,
-            "job_name": job.get("name") or job_id,
-            "run": chosen.stem,
-            "at": t.isoformat() if t else None,
-            "when": fmt_when(t) if t else chosen.stem,
-            "status": job.get("last_status") or "",
-            "delivery": job.get("deliver") or "",
-        },
+        "text": text,
+        "markdown": True,
+        "job": job_id,
+        "job_name": job.get("name") or job_id,
+        "run": chosen.stem,
+        "at": t.isoformat() if t else None,
+        "when": fmt_when(t) if t else chosen.stem,
+        "status": job.get("last_status") or "",
+        "delivery": job.get("deliver") or "",
     }
 
 
