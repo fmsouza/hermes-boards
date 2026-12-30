@@ -146,6 +146,17 @@ breaking the board.
 }
 ```
 
+## Examples in this repo
+
+`examples/sites.json` (probes + links) and `examples/portavia-weekly.json`
+(markdown from a file glob). Copy one to `~/.hermes/boards/` or fetch it:
+
+```bash
+curl -fsSL -A "Mozilla/5.0 Hermes" \
+  https://gitea.gaialab.space/gaialab/hermes-boards/raw/branch/main/examples/sites.json \
+  -o ~/.hermes/boards/sites.json
+```
+
 ## Creating a board with Hermes
 
 Ask the agent: *"create a board for the homelab with a probe on each app and a table of VMs"*.
