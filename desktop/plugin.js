@@ -697,39 +697,52 @@ export default {
     ])
 
     // One rail row + route per board, discovered from GET /boards. Late
-    // registrations are fine (the app's contribution store is reactive); a
-    // failure here still leaves the /boards index working.
-    rest('/boards')
-      .then(res => {
-        const boards = (res && res.boards) || []
-        for (const b of boards) {
-          if (!b || !b.id) continue
-          try {
-            ctx.register({
-              id: `board-nav-${b.id}`,
-              area: SIDEBAR_NAV_AREA,
-              order: 210,
-              data: { path: `/boards/${b.id}`, label: b.title || b.id, codicon: b.icon || 'dashboard' }
-            })
-            ctx.register({
-              id: `board-page-${b.id}`,
-              area: ROUTES_AREA,
-              data: { path: `/boards/${b.id}` },
-              render: () => jsx(BoardPage, { rest, openExternal, boardId: b.id })
-            })
-            ctx.register({
-              id: `board-cmd-${b.id}`,
-              area: PALETTE_AREA,
-              data: {
-                id: `boards.open.${b.id}`,
-                label: `Open board: ${b.title || b.id}`,
-                keywords: ['board', 'boards', b.id, b.title || ''],
-                run: () => host.navigate(`/boards/${b.id}`)
-              }
-            })
-          } catch (err) {}
-        }
-      })
-      .catch(() => {})
+    // registrations are fine (the app's contribution store is reactive). At app
+    // boot the gateway may not be connected yet, so retry with backoff and keep
+    // a slow poll to pick up boards added after the plugin loaded.
+    const have = new Set()
+    const registerBoard = b => {
+      if (!b || !b.id || have.has(b.id)) return
+      have.add(b.id)
+      try {
+        ctx.register({
+          id: `board-nav-${b.id}`,
+          area: SIDEBAR_NAV_AREA,
+          order: 210,
+          data: { path: `/boards/${b.id}`, label: b.title || b.id, codicon: b.icon || 'dashboard' }
+        })
+        ctx.register({
+          id: `board-page-${b.id}`,
+          area: ROUTES_AREA,
+          data: { path: `/boards/${b.id}` },
+          render: () => jsx(BoardPage, { rest, openExternal, boardId: b.id })
+        })
+        ctx.register({
+          id: `board-cmd-${b.id}`,
+          area: PALETTE_AREA,
+          data: {
+            id: `boards.open.${b.id}`,
+            label: `Open board: ${b.title || b.id}`,
+            keywords: ['board', 'boards', b.id, b.title || ''],
+            run: () => host.navigate(`/boards/${b.id}`)
+          }
+        })
+      } catch (err) {}
+    }
+    const syncBoards = attempt => {
+      rest('/boards')
+        .then(res => {
+          const boards = (res && res.boards) || []
+          for (const b of boards) registerBoard(b)
+          if (boards.length === 0 && attempt < 6) ctx.setTimeout(() => syncBoards(attempt + 1), 2000)
+        })
+        .catch(() => {
+          if (attempt < 8) ctx.setTimeout(() => syncBoards(attempt + 1), Math.min(15000, 1500 * (attempt + 1)))
+        })
+    }
+    syncBoards(0)
+    try {
+      ctx.setInterval(() => syncBoards(99), 30000)
+    } catch (err) {}
   }
 }
