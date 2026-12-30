@@ -21,8 +21,11 @@ every `/boards` and `/run` call, so only the nav rows need the reload).
 ## Install
 
 ```bash
-hermes plugins install https://gitea.gaialab.space/gaialab/hermes-boards --enable --yes-deps
+hermes plugins install https://github.com/fmsouza/hermes-boards --enable --yes-deps
 ```
+
+Repo: <https://github.com/fmsouza/hermes-boards> (issues/PRs welcome). Updating an
+installed copy: `hermes plugins update boards`.
 
 The Webapp serves the page from the gateway host's
 `~/.hermes/desktop-plugins/boards/plugin.js`; a Desktop app reads its own machine's
@@ -153,7 +156,7 @@ breaking the board.
 
 ```bash
 curl -fsSL -A "Mozilla/5.0 Hermes" \
-  https://gitea.gaialab.space/gaialab/hermes-boards/raw/branch/main/examples/sites.json \
+  https://raw.githubusercontent.com/fmsouza/hermes-boards/main/examples/sites.json \
   -o ~/.hermes/boards/sites.json
 ```
 
