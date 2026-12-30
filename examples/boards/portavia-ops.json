@@ -1,0 +1,123 @@
+{
+  "id": "portavia-ops",
+  "title": "Portavia Ops",
+  "description": "business operations \u2014 product, support, escalations, weekly report",
+  "icon": "pulse",
+  "order": 50,
+  "refreshSeconds": 60,
+  "sources": {
+    "probes": {
+      "type": "probe",
+      "items": [
+        {
+          "name": "Site",
+          "url": "https://portavia.app"
+        },
+        {
+          "name": "App",
+          "url": "https://my.portavia.app"
+        }
+      ]
+    },
+    "ops": {
+      "type": "command",
+      "command": "python3 ~/.hermes/boards/scripts/portavia_ops.py overview",
+      "json": true,
+      "timeout": 90
+    },
+    "message": {
+      "type": "command",
+      "command": "python3 ~/.hermes/boards/scripts/portavia_ops.py message {uid}",
+      "json": true,
+      "timeout": 45,
+      "onDemand": true
+    }
+  },
+  "stats": [
+    {
+      "label": "Support inbox",
+      "source": "ops",
+      "path": "derived.stats.0.value",
+      "hintSource": "ops",
+      "hintPath": "derived.stats.0.hint"
+    },
+    {
+      "label": "Open issues",
+      "source": "ops",
+      "path": "derived.stats.1.value",
+      "hintSource": "ops",
+      "hintPath": "derived.stats.1.hint"
+    },
+    {
+      "label": "Needs Fred",
+      "source": "ops",
+      "path": "derived.stats.2.value",
+      "hintSource": "ops",
+      "hintPath": "derived.stats.2.hint"
+    },
+    {
+      "label": "Weekly reach",
+      "source": "ops",
+      "path": "derived.stats.3.value",
+      "hintSource": "ops",
+      "hintPath": "derived.stats.3.hint"
+    }
+  ],
+  "sections": [
+    {
+      "title": "Product",
+      "type": "probes",
+      "source": "probes",
+      "wide": true
+    },
+    {
+      "title": "Needs Fred",
+      "type": "list",
+      "source": "ops",
+      "path": "derived.needs_rows",
+      "item": {
+        "title": "title",
+        "subtitle": "subtitle"
+      },
+      "empty": "Nothing waiting on Fred."
+    },
+    {
+      "title": "Support inbox",
+      "type": "list",
+      "source": "ops",
+      "path": "derived.mail_rows",
+      "limit": 12,
+      "item": {
+        "title": "title",
+        "subtitle": "subtitle",
+        "badge": "badge",
+        "detail": {
+          "source": "message",
+          "param": "uid",
+          "valuePath": "uid"
+        }
+      }
+    },
+    {
+      "title": "Weekly report",
+      "type": "markdown",
+      "source": "ops",
+      "path": "derived.report_text",
+      "wide": true,
+      "maxHeight": 420,
+      "maxChars": 8000
+    },
+    {
+      "title": "Product issues",
+      "type": "list",
+      "source": "ops",
+      "path": "derived.issue_rows",
+      "limit": 15,
+      "item": {
+        "title": "title",
+        "subtitle": "subtitle",
+        "url": "url"
+      }
+    }
+  ]
+}

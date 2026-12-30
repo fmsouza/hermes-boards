@@ -62,7 +62,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 
 router = APIRouter()
 
@@ -171,6 +171,22 @@ def _expand_env(value):
     return value
 
 
+def _apply_params(cfg, params: dict):
+    """Replace {name} placeholders in a source config with request params."""
+    if not params:
+        return cfg
+    if isinstance(cfg, str):
+        out = cfg
+        for k, v in params.items():
+            out = out.replace("{" + k + "}", str(v))
+        return out
+    if isinstance(cfg, dict):
+        return {k: _apply_params(v, params) for k, v in cfg.items()}
+    if isinstance(cfg, list):
+        return [_apply_params(v, params) for v in cfg]
+    return cfg
+
+
 def _resolve_path(data, path: str | None):
     if path in (None, "", "."):
         return data
@@ -220,11 +236,12 @@ def _probe_one(item: dict) -> dict:
         return {"name": name, "url": url, "ok": False, "status": 0, "ms": 0, "error": f"{type(exc).__name__}: {exc}"}
 
 
-def _resolve_source(cfg: dict) -> dict:
-    """Resolve one named source -> {ok, ms, data | error}."""
+def _resolve_source(cfg: dict, params: dict | None = None) -> dict:
+    """Resolve one named source -> {ok, ms, data | error}. {name} placeholders take request params."""
     started = time.time()
     if not isinstance(cfg, dict):
         return {"ok": False, "ms": 0, "error": "source config must be an object"}
+    cfg = _apply_params(cfg, params or {})
     if cfg.get("enabled") is False:
         return {"ok": False, "ms": 0, "error": "disabled"}
     stype = str(cfg.get("type") or "").lower()
@@ -284,8 +301,18 @@ def _resolve_source(cfg: dict) -> dict:
                 timeout=timeout,
                 cwd=os.path.expanduser(str(_expand_env(cfg.get("cwd") or ""))) or None,
             )
-            out = (proc.stdout or "") + (("\n" + proc.stderr) if proc.stderr else "")
             ms = int((time.time() - started) * 1000)
+            if cfg.get("json"):
+                raw_out = (proc.stdout or "").strip()
+                if proc.returncode != 0:
+                    err = ((proc.stderr or raw_out or "")[:200]).strip()
+                    return {"ok": False, "ms": ms, "error": f"exit {proc.returncode}: {err}"}
+                try:
+                    parsed = json.loads(raw_out)
+                except Exception:
+                    return {"ok": False, "ms": ms, "error": f"command output is not JSON: {raw_out[:120]}"}
+                return {"ok": True, "ms": ms, "data": parsed}
+            out = (proc.stdout or "") + (("\n" + proc.stderr) if proc.stderr else "")
             result = {"ok": proc.returncode == 0, "ms": ms, "data": {"text": out[:TEXT_LIMIT], "exit": proc.returncode}}
             if proc.returncode != 0:
                 result["error"] = f"exit {proc.returncode}: {out.strip()[:200]}"
@@ -319,6 +346,8 @@ async def run(board: str, force: int = 0):
     pending: list[tuple[str, dict]] = []
     with _cache_lock:
         for name, cfg in cfg_sources.items():
+            if isinstance(cfg, dict) and (cfg.get("onDemand") or cfg.get("on_demand")):
+                continue  # detail sources are resolved by /source with request params
             key = f"{board}/{name}"
             cached = _cache.get(key)
             if not force and cached and now - cached[0] < ttl:
@@ -344,6 +373,42 @@ async def run(board: str, force: int = 0):
         "generatedAt": time.time(),
         "cacheTtlSeconds": int(ttl),
     }
+
+
+@router.get("/source")
+async def source(request: Request, board: str, name: str, force: int = 0):
+    """Resolve ONE named source on demand; extra query params fill {placeholders}.
+    Used for detail views: /source?board=portavia-ops&name=message&uid=24."""
+    allb = _all_boards()
+    b = allb.get(board)
+    if not b:
+        return {"ok": False, "error": f"board '{board}' not found"}
+    cfg = (b.get("sources") or {}).get(name)
+    if not isinstance(cfg, dict):
+        return {"ok": False, "error": f"source '{name}' not found in board '{board}'"}
+    params = {k: v for k, v in dict(request.query_params).items() if k not in ("board", "name", "force")}
+    key = f"{board}/{name}?" + ",".join(f"{k}={v}" for k, v in sorted(params.items())) if params else f"{board}/{name}"
+    now = time.time()
+    ttl = float(b.get("refreshSeconds") or DEFAULT_TTL)
+    if not force:
+        with _cache_lock:
+            cached = _cache.get(key)
+        if cached and now - cached[0] < ttl:
+            res = dict(cached[1])
+            res["cached"] = True
+            return res
+    res = await asyncio_to_thread_resolve(cfg, params)
+    with _cache_lock:
+        _cache[key] = (time.time(), res)
+    res = dict(res)
+    res["cached"] = False
+    res["name"] = name
+    return res
+
+
+async def asyncio_to_thread_resolve(cfg: dict, params: dict) -> dict:
+    import asyncio
+    return await asyncio.to_thread(_resolve_source, cfg, params)
 
 
 @router.post("/refresh")

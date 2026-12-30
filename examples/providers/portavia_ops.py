@@ -1,0 +1,755 @@
+"""Portavia Ops provider — prints the Ops board data as JSON (stdlib only).
+
+Usage:
+  python3 portavia_ops.py overview      combined snapshot (mail, gitea, escalations, report)
+  python3 portavia_ops.py message <uid> one support-inbox message (text, links, attachments)
+
+A board's `command` source runs this with `"json": true`: see boards/portavia-ops.json.
+Reads per-instance config the same way the old portavia-ops plugin did (Portavia
+profile .env / env vars / tea config / workspace), degrading to empty values with
+an error string when a source is missing on this host.
+"""
+
+from __future__ import annotations
+
+import email
+import glob
+import imaplib
+import json
+import os
+import re
+import shutil
+import subprocess
+import threading
+import time
+import urllib.error
+import urllib.request
+from datetime import datetime, timedelta, timezone
+from html.parser import HTMLParser
+from email.header import decode_header, make_header
+from email.utils import parsedate_to_datetime
+from pathlib import Path
+
+UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
+CACHE_TTL = 60.0
+TIMEOUT = 12
+
+PROBES = [
+    ("Site", "https://portavia.app"),
+    ("App", "https://my.portavia.app"),
+]
+
+
+def _hermes_home() -> Path:
+    env = os.environ.get("HERMES_HOME")
+    return Path(env) if env else Path.home() / ".hermes"
+
+
+def _settings() -> dict:
+    """Optional overrides: config.yaml -> portavia_ops: {...}. Never required."""
+    for path in (_hermes_home() / "config.yaml", _hermes_home() / "profiles" / "portavia" / "config.yaml"):
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        try:
+            import yaml  # present inside Hermes
+            cfg = yaml.safe_load(text) or {}
+        except Exception:
+            cfg = {}
+        entry = cfg.get("portavia_ops") if isinstance(cfg, dict) else None
+        if isinstance(entry, dict):
+            return entry
+    return {}
+
+
+def _env_override(name: str, settings_key: str):
+    val = os.environ.get(name)
+    if val:
+        return val
+    return _settings().get(settings_key)
+
+
+def _workspace() -> Path | None:
+    """The Portavia agent workspace on this instance, if any."""
+    cands = []
+    ws = _env_override("PORTAVIA_OPS_WORKSPACE", "workspace")
+    if ws:
+        cands.append(Path(os.path.expanduser(str(ws))))
+    cands += [_hermes_home() / "workspace", _hermes_home() / "profiles" / "portavia" / "workspace"]
+    for cand in cands:
+        if (cand / "escalations.md").exists() or (cand / "reports").is_dir():
+            return cand
+    return None
+
+
+def _env_file_value(path: Path, key: str) -> str:
+    try:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            if k.strip() == key:
+                return v.strip().strip('"').strip("'")
+    except OSError:
+        pass
+    return ""
+
+
+def _mail_settings() -> dict:
+    """user / host / password for the support mailbox (password may be empty = not configured)."""
+    user = _env_override("PORTAVIA_OPS_MAIL_USER", "mail_user") or "support@portavia.app"
+    host = _env_override("PORTAVIA_OPS_IMAP_HOST", "imap_host") or "imap.purelymail.com"
+    password = _env_override("PORTAVIA_OPS_MAIL_PASSWORD", "mail_password") or ""
+    if not password:
+        # Profile .env: the Portavia profile's own .env, or the nested profile under the default home.
+        env_candidates = [_hermes_home() / "profiles" / "portavia" / ".env"]
+        if _hermes_home().name == "portavia":
+            env_candidates.append(_hermes_home() / ".env")
+        for env_path in env_candidates:
+            val = _env_file_value(env_path, "EMAIL_PASSWORD")
+            if val:
+                password = val
+                break
+    if not password:
+        cmds = []
+        cfg_cmd = _env_override("PORTAVIA_OPS_PASSWORD_CMD", "password_cmd")
+        if cfg_cmd:
+            cmds.append(str(cfg_cmd))
+        cmds += [
+            str(_hermes_home() / ".." / ".local" / "bin" / "portavia-mail-password"),
+            str(Path.home() / ".local" / "bin" / "portavia-mail-password"),
+        ]
+        which = shutil.which("portavia-mail-password")
+        if which:
+            cmds.append(which)
+        for cmd in cmds:
+            cand = Path(os.path.expanduser(cmd))
+            if not cand.exists() or not os.access(cand, os.X_OK):
+                continue
+            try:
+                out = subprocess.run([str(cand)], capture_output=True, text=True, timeout=15).stdout.strip()
+                if out:
+                    password = out
+                    break
+            except Exception:
+                continue
+    return {"user": user, "host": host, "password": password}
+
+
+def _tea_config_path() -> Path:
+    val = _env_override("PORTAVIA_OPS_TEA_CONFIG", "tea_config")
+    if val:
+        return Path(os.path.expanduser(str(val)))
+    return Path.home() / ".config" / "tea" / "config.yml"
+
+
+def _gitea_repo() -> str:
+    return _env_override("PORTAVIA_OPS_GITEA_REPO", "gitea_repo") or "portavia/portavia-app"
+
+_cache_lock = threading.Lock()
+_cache: dict = {"at": 0.0, "data": None}
+
+
+def _http(url: str, headers: dict | None = None, method: str = "GET") -> tuple[int, bytes, float]:
+    started = time.time()
+    h = {"User-Agent": UA, "Accept": "application/json, text/html;q=0.9, */*;q=0.8"}
+    if headers:
+        h.update(headers)
+    req = urllib.request.Request(url, headers=h, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
+            return resp.status, resp.read(200_000), (time.time() - started) * 1000
+    except urllib.error.HTTPError as exc:
+        try:
+            body = exc.read(20_000)
+        except Exception:
+            body = b""
+        return exc.code, body, (time.time() - started) * 1000
+
+
+def _probe(name: str, url: str) -> dict:
+    try:
+        status, _body, ms = _http(url)
+        return {"name": name, "url": url, "ok": status < 400, "status": status, "ms": int(ms)}
+    except Exception as exc:
+        return {"name": name, "url": url, "ok": False, "status": 0, "ms": 0, "error": f"{type(exc).__name__}: {exc}"}
+
+
+def _decode(value: str | None) -> str:
+    if not value:
+        return ""
+    try:
+        return str(make_header(decode_header(value)))
+    except Exception:
+        return value
+
+
+def _mail() -> dict:
+    out: dict = {"ok": False, "inbox": None, "unseen": None, "recent": [], "signIns7d": None, "audience24h": None}
+    try:
+        ms = _mail_settings()
+        if not ms["password"]:
+            out["error"] = "Support mailbox is not configured on this instance"
+            return out
+        m = imaplib.IMAP4_SSL(ms["host"], 993, timeout=20)
+        m.login(ms["user"], ms["password"])
+        m.select("INBOX", readonly=True)
+        typ, all_ids = m.search(None, "ALL")
+        ids = (all_ids[0].split() if all_ids and all_ids[0] else [])
+        out["inbox"] = len(ids)
+        typ, unseen = m.search(None, "UNSEEN")
+        out["unseen"] = len(unseen[0].split()) if unseen and unseen[0] else 0
+        since = (datetime.now(timezone.utc) - timedelta(days=7)).strftime("%d-%b-%Y")
+        typ, signins = m.search(None, 'SUBJECT', '"New sign-in to Portavia"', "SINCE", since)
+        out["signIns7d"] = len(signins[0].split()) if signins and signins[0] else 0
+        recent = []
+        for num in reversed(ids[-9:]):
+            typ, msg = m.fetch(num, "(BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])")
+            if not msg or not msg[0]:
+                continue
+            raw = msg[0][1].decode("utf-8", "replace") if isinstance(msg[0][1], bytes) else str(msg[0][1])
+            parsed = email.message_from_string(raw)
+            frm = _decode(parsed.get("From"))
+            subj = _decode(parsed.get("Subject"))
+            try:
+                dt = parsedate_to_datetime(parsed.get("Date"))
+                iso = dt.astimezone(timezone.utc).isoformat()
+            except Exception:
+                iso = ""
+            lower_frm = frm.lower()
+            system = (
+                "no-reply@portavia.app" in lower_frm
+                or "support@portavia.app" in lower_frm
+                or "mailer-daemon" in lower_frm
+                or subj.lower().startswith("delivery probe")
+            )
+            try:
+                uid_val = int(num)
+            except Exception:
+                uid_val = str(num)
+            recent.append(
+                {
+                    "uid": uid_val,
+                    "from": frm,
+                    "subject": subj,
+                    "date": iso,
+                    "system": system,
+                }
+            )
+        out["recent"] = recent
+        # audience mail in the last 24 h: SEARCH SINCE yesterday, exclude system senders by header scan
+        yday = (datetime.now(timezone.utc) - timedelta(days=1)).strftime("%d-%b-%Y")
+        typ, day_ids = m.search(None, "SINCE", yday)
+        audience = 0
+        for num in (day_ids[0].split() if day_ids and day_ids[0] else []):
+            typ, msg = m.fetch(num, "(BODY.PEEK[HEADER.FIELDS (FROM)])")
+            if not msg or not msg[0]:
+                continue
+            raw = msg[0][1].decode("utf-8", "replace") if isinstance(msg[0][1], bytes) else str(msg[0][1])
+            frm = _decode(email.message_from_string(raw).get("From")).lower()
+            if "portavia.app" not in frm and "mailer-daemon" not in frm:
+                audience += 1
+        out["audience24h"] = audience
+        m.logout()
+        out["ok"] = True
+    except Exception as exc:
+        out["error"] = f"{type(exc).__name__}: {exc}"
+    return out
+
+
+def _gitea() -> dict:
+    repo = _gitea_repo()
+    out: dict = {"ok": False, "repo": repo, "url": f"https://gitea.gaialab.space/{repo}/issues", "open": [], "error": None}
+    try:
+        tea_path = _tea_config_path()
+        if not tea_path.exists():
+            out["error"] = "Gitea is not configured on this instance"
+            return out
+        text = tea_path.read_text(encoding="utf-8")
+        m = re.search(r"name:\s*gaialab\s*\n\s+url:\s*(\S+)\s*\n\s+token:\s*(\S+)", text)
+        if not m:
+            raise RuntimeError("no gaialab login in tea config")
+        base, token = m.group(1).rstrip("/"), m.group(2)
+        status, body, _ms = _http(
+            f"{base}/api/v1/repos/{repo}/issues?state=open&type=issues&limit=50",
+            headers={"Authorization": f"token {token}"},
+        )
+        payload = json.loads(body.decode("utf-8", "replace") or "{}")
+        if status != 200:
+            out["error"] = payload.get("message") or f"Gitea HTTP {status}"
+            return out
+        issues = []
+        now = datetime.now(timezone.utc)
+        for it in payload if isinstance(payload, list) else []:
+            created = it.get("created_at") or ""
+            try:
+                age = (now - datetime.fromisoformat(created.replace("Z", "+00:00"))).days
+            except Exception:
+                age = None
+            issues.append(
+                {
+                    "number": it.get("number"),
+                    "title": it.get("title") or "",
+                    "labels": [l.get("name") for l in (it.get("labels") or [])],
+                    "ageDays": age,
+                    "comments": it.get("comments") or 0,
+                    "updatedAt": it.get("updated_at") or "",
+                    "url": it.get("html_url") or out["url"],
+                }
+            )
+        out["open"] = issues
+        out["ok"] = True
+    except Exception as exc:
+        out["error"] = f"{type(exc).__name__}: {exc}"
+    return out
+
+
+def _escalations() -> dict:
+    out: dict = {"ok": False, "open": [], "total": 0, "answered": 0, "error": None}
+    ws = _workspace()
+    if ws is None or not (ws / "escalations.md").exists():
+        out["error"] = "Portavia workspace not found on this instance"
+        return out
+    try:
+        text = (ws / "escalations.md").read_text(encoding="utf-8")
+        blocks = [b.strip() for b in re.split(r"\n\s*\n", text) if b.strip().startswith("**Needs you:**")]
+        out["total"] = len(blocks)
+        for b in blocks:
+            flat = re.sub(r"\s+", " ", b)
+            status_m = re.search(r"Status:\s*(.+?)(?:\.\s|$)", flat)
+            status = (status_m.group(1).strip() if status_m else "").rstrip(".")
+            body = flat[len("**Needs you:**"):].strip()
+            # title = first segment before an em dash separator
+            title = re.split(r"\s[—–]\s", body, maxsplit=1)[0].strip()
+            if status.lower().startswith("open"):
+                out["open"].append({"title": title[:140], "status": status[:120], "detail": body[:400]})
+            else:
+                out["answered"] += 1
+        out["ok"] = True
+    except Exception as exc:
+        out["error"] = f"{type(exc).__name__}: {exc}"
+    return out
+
+
+REPORT_HEADINGS = [
+    "NUMBERS",
+    "WHAT PEOPLE ARE THINKING",
+    "QUESTIONS AND OBJECTIONS",
+    "FEATURE REQUESTS",
+    "OPINION",
+    "NEEDS FRED",
+]
+
+
+def _section(text: str, title: str) -> str:
+    """Body of a numbered report section (matched by its heading title) up to the next report heading."""
+    heads = "|".join(re.escape(h) for h in REPORT_HEADINGS)
+    m = re.search(
+        rf"^\d+\.\s+{re.escape(title)}[^\n]*\n(.*?)(?=^\d+\.\s+(?:{heads})|\Z)",
+        text,
+        flags=re.M | re.S,
+    )
+    return m.group(1).strip() if m else ""
+
+
+def _bullets(body: str) -> list[str]:
+    return [re.sub(r"^[-*]\s*", "", ln).strip() for ln in body.splitlines() if re.match(r"^\s*[-*]\s+", ln)]
+
+
+def _report() -> dict:
+    out: dict = {"ok": False, "error": None}
+    try:
+        ws = _workspace()
+        if ws is None:
+            out["error"] = "Portavia workspace not found on this instance"
+            return out
+        files = sorted(glob.glob(str(ws / "reports" / "*.md")))
+        if not files:
+            raise RuntimeError("no weekly reports found")
+        path = files[-1]
+        text = Path(path).read_text(encoding="utf-8")
+        title = ""
+        m = re.search(r"^#\s+(.+)$", text, flags=re.M)
+        if m:
+            title = m.group(1).strip()
+        numbers = _section(text, "NUMBERS") or text[:2000]
+
+        def grab(pattern: str) -> int | None:
+            mm = re.search(pattern, numbers)
+            return int(mm.group(1)) if mm else None
+
+        metrics = {
+            "followers": grab(r"Followers:\s*(\d+)"),
+            "followersDelta": None,
+            "views": grab(r"Views\s+(\d+)"),
+            "viewers": grab(r"viewers\s+(\d+)"),
+            "interactions": grab(r"Interactions\s+(\d+)"),
+            "posts": grab(r"Posts published:\s*(\d+)"),
+            "dms": grab(r"DMs\s+(\d+)"),
+            "comments": grab(r"Comments\s+(\d+)"),
+            "audienceEmails": grab(r"E-mail:\s*(\d+)\s+audience"),
+            "inbox": grab(r"INBOX\s+(\d+)"),
+        }
+        dm = re.search(r"Followers:\s*\d+\s*\(\+(\d+)\)", numbers)
+        if dm:
+            metrics["followersDelta"] = int(dm.group(1))
+        sched = None
+        for line in numbers.splitlines():
+            if line.strip().lower().startswith("scheduled"):
+                sched = line.strip()
+                break
+        out.update(
+            {
+                "ok": True,
+                "file": os.path.basename(path),
+                "path": path,
+                "mtime": int(os.path.getmtime(path)),
+                "title": title,
+                "metrics": metrics,
+                "needsFred": _bullets(_section(text, "NEEDS FRED")),
+                "opinion": _bullets(_section(text, "OPINION")),
+                "thinking": _bullets(_section(text, "WHAT PEOPLE ARE THINKING")),
+                "scheduled": sched,
+                "objections": _bullets(_section(text, "QUESTIONS AND OBJECTIONS")),
+            }
+        )
+    except Exception as exc:
+        out["error"] = f"{type(exc).__name__}: {exc}"
+    return out
+
+
+def _build_ops() -> dict:
+    started = time.time()
+    probes = [_probe(name, url) for name, url in PROBES]
+    mail = _mail()
+    gitea = _gitea()
+    escal = _escalations()
+    report = _report()
+
+    metrics = report.get("metrics") or {}
+    needs_fred = len(escal.get("open") or []) + len(report.get("needsFred") or [])
+    totals = {
+        "probesUp": sum(1 for p in probes if p["ok"]),
+        "probesTotal": len(probes),
+        "inbox": mail.get("inbox"),
+        "unseen": mail.get("unseen"),
+        "signIns7d": mail.get("signIns7d"),
+        "openIssues": len(gitea.get("open") or []) if gitea.get("ok") else None,
+        "needsFred": needs_fred,
+        "followers": metrics.get("followers"),
+        "views": metrics.get("views"),
+    }
+    return {
+        "ok": True,
+        "generatedAt": time.time(),
+        "latencyMs": int((time.time() - started) * 1000),
+        "cacheTtlSeconds": int(CACHE_TTL),
+        "probes": probes,
+        "mail": mail,
+        "gitea": gitea,
+        "escalations": escal,
+        "report": report,
+        "totals": totals,
+    }
+
+
+
+class _HtmlText(HTMLParser):
+    BLOCK = {"p", "div", "br", "tr", "li", "h1", "h2", "h3", "h4", "h5", "hr", "table", "section", "article"}
+    SKIP = {"script", "style", "head", "title"}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+        self.links: list[str] = []
+        self._skip = 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self.SKIP:
+            self._skip += 1
+            return
+        if tag in self.BLOCK:
+            self.parts.append("\n")
+        if tag == "a":
+            href = (dict(attrs).get("href") or "").strip()
+            if href.startswith("http") and href not in self.links:
+                self.links.append(href)
+        if tag == "img":
+            alt = (dict(attrs).get("alt") or "").strip()
+            if alt:
+                self.parts.append(f"[{alt}]")
+
+    def handle_endtag(self, tag):
+        if tag in self.SKIP and self._skip:
+            self._skip -= 1
+            return
+        if tag in self.BLOCK:
+            self.parts.append("\n")
+
+    def handle_data(self, data):
+        if not self._skip:
+            self.parts.append(data)
+
+    def text(self) -> str:
+        raw = "".join(self.parts)
+        raw = re.sub(r"[ \t]+\n", "\n", raw)
+        raw = re.sub(r"\n{3,}", "\n\n", raw)
+        return raw.strip()
+
+
+def _html_to_text(html: str) -> tuple[str, list[str]]:
+    parser = _HtmlText()
+    try:
+        parser.feed(html)
+        parser.close()
+    except Exception:
+        pass
+    return parser.text(), parser.links
+
+
+def _part_charset(part) -> str:
+    try:
+        return part.get_content_charset() or "utf-8"
+    except Exception:
+        return "utf-8"
+
+
+def _extract_bodies(msg) -> tuple[str, list[str], list[dict]]:
+    """Return (text, links, attachments) from a parsed email message."""
+    plain: list[str] = []
+    html: list[str] = []
+    attachments: list[dict] = []
+    parts = msg.walk() if msg.is_multipart() else [msg]
+    for part in parts:
+        if part.is_multipart() and hasattr(part, "is_multipart") and part.is_multipart():
+            continue
+        ctype = part.get_content_type()
+        filename = part.get_filename()
+        disp = (part.get_content_disposition() or "").lower()
+        try:
+            payload = part.get_payload(decode=True) or b""
+        except Exception:
+            payload = b""
+        if filename or disp == "attachment":
+            attachments.append(
+                {
+                    "filename": _decode(filename) or "(unnamed)",
+                    "size": len(payload),
+                    "contentType": ctype,
+                }
+            )
+            continue
+        if ctype == "text/plain":
+            plain.append(payload.decode(_part_charset(part), "replace"))
+        elif ctype == "text/html":
+            html.append(payload.decode(_part_charset(part), "replace"))
+    links: list[str] = []
+    if plain and "\n".join(plain).strip():
+        text = "\n\n".join(t.strip() for t in plain if t.strip())
+    else:
+        combined = "\n".join(html)
+        text, links = _html_to_text(combined)
+    for url in re.findall(r"https?://[^\s<>\"')]+", text):
+        if url not in links:
+            links.append(url)
+    return text, links[:40], attachments
+
+
+def _read_message(seq: int) -> dict:
+    ms = _mail_settings()
+    if not ms["password"]:
+        raise RuntimeError("Support mailbox is not configured on this instance")
+    m = imaplib.IMAP4_SSL(ms["host"], 993, timeout=20)
+    try:
+        m.login(ms["user"], ms["password"])
+        m.select("INBOX", readonly=True)
+        typ, data = m.fetch(str(seq), "(BODY.PEEK[])")
+        raw = None
+        for item in data or []:
+            if isinstance(item, tuple) and len(item) > 1 and isinstance(item[1], (bytes, bytearray)):
+                raw = bytes(item[1])
+                break
+        if raw is None:
+            raise RuntimeError(f"message {seq} not found")
+        msg = email.message_from_bytes(raw)
+        subject = _decode(msg.get("Subject"))
+        frm = _decode(msg.get("From"))
+        to = _decode(msg.get("To"))
+        try:
+            date = parsedate_to_datetime(msg.get("Date")).astimezone(timezone.utc).isoformat()
+        except Exception:
+            date = ""
+        text, links, attachments = _extract_bodies(msg)
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
+        truncated = len(text) > 20000
+        return {
+            "ok": True,
+            "uid": seq,
+            "subject": subject,
+            "from": frm,
+            "to": to,
+            "date": date,
+            "text": text[:20000],
+            "truncated": truncated,
+            "links": links,
+            "attachments": attachments,
+        }
+    finally:
+        try:
+            m.logout()
+        except Exception:
+            pass
+
+
+
+def _overview_cli() -> dict:
+    mail = _mail()
+    gitea = _gitea()
+    escal = _escalations()
+    report = _report()
+    metrics = (report.get("metrics") or {}) if report.get("ok") else {}
+
+    # ---- derived shapes the board consumes directly -------------------------
+    recent = (mail.get("recent") or []) if mail.get("ok") else []
+    mail_rows = []
+    for m in recent[:12]:
+        mail_rows.append(
+            {
+                "title": m.get("subject") or "(no subject)",
+                "subtitle": m.get("from") or "",
+                "badge": "system" if m.get("system") else "audience",
+                "uid": m.get("uid"),
+                "date": m.get("date") or "",
+            }
+        )
+
+    issues = (gitea.get("open") or []) if gitea.get("ok") else []
+    issue_rows = []
+    for it in issues[:20]:
+        bits = []
+        if it.get("ageDays") is not None:
+            bits.append(f"opened {it['ageDays']}d ago")
+        if it.get("comments"):
+            bits.append(f"{it['comments']} comments")
+        if it.get("labels"):
+            bits.append(", ".join(it["labels"]))
+        issue_rows.append(
+            {
+                "title": f"#{it.get('number')} {it.get('title') or ''}".strip(),
+                "subtitle": " · ".join(bits),
+                "url": it.get("url") or "",
+            }
+        )
+
+    needs_rows = []
+    escal_open = (escal.get("open") or []) if escal.get("ok") else []
+    for e in escal_open:
+        needs_rows.append({"title": e.get("title") or "", "subtitle": f"escalation · {e.get('status') or ''}"})
+    report_needs = list(report.get("needsFred") or []) if report.get("ok") else []
+    for t in report_needs:
+        if re.search(r"\b(resolved|closed|done)\b", t, flags=re.I):
+            continue
+        needs_rows.append({"title": t, "subtitle": "weekly report"})
+
+    # report text block for markdown
+    report_lines = []
+    if report.get("ok"):
+        report_lines.append(f"**{report.get('title') or report.get('file') or 'Weekly report'}**")
+        if metrics:
+            report_lines.append(
+                " · ".join(
+                    f"{label}: {metrics.get(key)}"
+                    for key, label in (
+                        ("followers", "Followers"),
+                        ("views", "Views"),
+                        ("viewers", "Viewers"),
+                        ("interactions", "Interactions"),
+                        ("posts", "Posts"),
+                        ("dms", "DMs"),
+                        ("comments", "Comments"),
+                        ("audienceEmails", "Audience mail"),
+                    )
+                    if metrics.get(key) is not None
+                )
+            )
+        if report.get("opinion"):
+            report_lines.append("")
+            report_lines.append("Opinion:")
+            report_lines.extend(f"- {o}" for o in report["opinion"][:4])
+        if report.get("scheduled"):
+            report_lines.append("")
+            report_lines.append(f"Scheduled: {re.sub(r'^Scheduled[^:]*:\\s*', '', report['scheduled'], flags=re.I)}")
+    else:
+        report_lines.append(report.get("error") or "No weekly report available on this instance.")
+
+    stats = []
+    if mail.get("ok"):
+        stats.append(
+            {
+                "label": "Support inbox",
+                "value": mail.get("inbox"),
+                "hint": f"{mail.get('unseen')} unseen · {mail.get('audience24h')} audience in 24h",
+            }
+        )
+    else:
+        stats.append({"label": "Support inbox", "value": None, "hint": mail.get("error") or "not configured"})
+    if gitea.get("ok"):
+        stats.append({"label": "Open issues", "value": len(issues), "hint": gitea.get("repo") or "Gitea"})
+    else:
+        stats.append({"label": "Open issues", "value": None, "hint": gitea.get("error") or "not configured"})
+    stats.append(
+        {
+            "label": "Needs Fred",
+            "value": len(needs_rows),
+            "hint": f"{len(escal_open)} open escalation{'s' if len(escal_open) != 1 else ''} · {len([t for t in report_needs if not re.search(r'resolved|closed|done', t, flags=re.I)])} from latest report",
+        }
+    )
+    if report.get("ok") and metrics.get("views") is not None:
+        stats.append(
+            {
+                "label": "Weekly reach",
+                "value": f"{metrics.get('views')} views",
+                "hint": f"{metrics.get('followers')} followers" + (f" (+{metrics.get('followersDelta')})" if metrics.get("followersDelta") else "") + f" · {report.get('file') or ''}",
+            }
+        )
+    else:
+        stats.append({"label": "Weekly reach", "value": None, "hint": report.get("error") or "no report yet"})
+
+    return {
+        "ok": True,
+        "generatedAt": time.time(),
+        "mail": {"ok": mail.get("ok"), "inbox": mail.get("inbox"), "unseen": mail.get("unseen"), "signIns7d": mail.get("signIns7d"), "audience24h": mail.get("audience24h"), "error": mail.get("error")},
+        "gitea": {"ok": gitea.get("ok"), "repo": gitea.get("repo"), "url": gitea.get("url"), "openCount": len(issues) if gitea.get("ok") else None, "error": gitea.get("error")},
+        "escalations": {"ok": escal.get("ok"), "openCount": len(escal_open), "total": escal.get("total"), "error": escal.get("error")},
+        "report": {"ok": report.get("ok"), "file": report.get("file"), "title": report.get("title"), "metrics": metrics, "error": report.get("error")},
+        "derived": {
+            "stats": stats,
+            "mail_rows": mail_rows,
+            "issue_rows": issue_rows,
+            "needs_rows": needs_rows,
+            "report_text": "\n".join(report_lines),
+        },
+    }
+
+
+def _main(argv: list[str]) -> int:
+    cmd = argv[1] if len(argv) > 1 else "overview"
+    try:
+        if cmd == "message":
+            if len(argv) < 3:
+                raise SystemExit("usage: portavia_ops.py message <uid>")
+            out = _read_message(int(argv[2]))
+        else:
+            out = _overview_cli()
+    except Exception as exc:
+        out = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+    print(json.dumps(out, default=str))
+    return 0 if out.get("ok") else 1
+
+
+if __name__ == "__main__":
+    import sys
+
+    raise SystemExit(_main(sys.argv))

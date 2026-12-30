@@ -15,6 +15,11 @@ import {
   Badge,
   Button,
   Codicon,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
   PALETTE_AREA,
   ROUTES_AREA,
   SIDEBAR_NAV_AREA,
@@ -54,6 +59,13 @@ function fmtAge(sec) {
   if (s < 60) return 'just now'
   if (s < 3600) return `${Math.floor(s / 60)}m ago`
   return `${Math.floor(s / 3600)}h ago`
+}
+
+function fmtWhen(iso) {
+  if (!iso) return ''
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return String(iso)
+  return d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 }
 
 function pick(data, path) {
@@ -166,7 +178,7 @@ function Probes({ src }) {
   })
 }
 
-function ListSection({ section, src, openExternal }) {
+function ListSection({ section, src, openExternal, onOpenDetail }) {
   if (!src) return jsx('div', { style: { fontSize: 12, color: C.tertiary }, children: 'No source configured.' })
   if (!src.ok) return jsx('div', { style: { fontSize: 12, color: C.danger, lineHeight: 1.45 }, children: src.error || 'source failed' })
   const rows = pick(src.data, section.path)
@@ -189,7 +201,16 @@ function ListSection({ section, src, openExternal }) {
       const meta = map.meta ? display(pick(row, map.meta)) : ''
       const badge = map.badge ? pick(row, map.badge) : undefined
       const url = map.url ? pick(row, map.url) : undefined
-      const open = typeof url === 'string' && /^https?:\/\//.test(url) ? () => openExternal(url) : undefined
+      const detail = map.detail && typeof map.detail === 'object' ? map.detail : null
+      let open
+      if (typeof url === 'string' && /^https?:\/\//.test(url)) open = () => openExternal(url)
+      else if (detail && onOpenDetail) {
+        const param = detail.param || 'id'
+        const value = pick(row, detail.valuePath || param)
+        if (value !== undefined && value !== null && value !== '') {
+          open = () => onOpenDetail({ source: detail.source, param, value, title })
+        }
+      }
       return jsx(
         HoverRow,
         {
@@ -208,7 +229,7 @@ function ListSection({ section, src, openExternal }) {
                   ? jsx(Badge, { key: 'b', variant: 'outline', size: 'xs', children: display(badge) })
                   : null,
                 open
-                  ? jsx(Codicon, { key: 'ic', name: 'link-external', size: 12, style: { color: hover ? C.accent : C.tertiary, flex: '0 0 auto', alignSelf: 'center' } })
+                  ? jsx(Codicon, { key: 'ic', name: typeof url === 'string' && url ? 'link-external' : 'eye', size: 12, style: { color: hover ? C.accent : C.tertiary, flex: '0 0 auto', alignSelf: 'center' } })
                   : null
               ]
             })
@@ -313,13 +334,114 @@ function LinksSection({ section, src, openExternal }) {
   })
 }
 
-function SectionBody({ section, src, openExternal }) {
+function SectionBody({ section, src, openExternal, onOpenDetail }) {
   const type = String(section.type || 'markdown').toLowerCase()
   if (type === 'probes') return jsx(Probes, { src })
-  if (type === 'list') return jsx(ListSection, { section, src, openExternal })
+  if (type === 'list') return jsx(ListSection, { section, src, openExternal, onOpenDetail })
   if (type === 'table') return jsx(TableSection, { section, src })
   if (type === 'links') return jsx(LinksSection, { section, src, openExternal })
   return jsx(MarkdownSection, { section, src })
+}
+
+function DetailModal({ rest, boardId, detail, onClose, openExternal }) {
+  const q = useQuery({
+    queryKey: ['boards', 'source', boardId, detail && detail.source, detail && detail.value],
+    queryFn: () => {
+      const p = detail.param || 'id'
+      return rest(
+        `/source?board=${encodeURIComponent(boardId)}&name=${encodeURIComponent(detail.source)}&${encodeURIComponent(p)}=${encodeURIComponent(detail.value)}`
+      )
+    },
+    enabled: Boolean(detail),
+    staleTime: 30000,
+    retry: 1
+  })
+  const res = q.data
+  const payload = res && res.data
+  const ok = Boolean(res && res.ok)
+  let text = ''
+  if (ok) {
+    if (typeof payload === 'string') text = payload
+    else if (payload && typeof payload.text === 'string') text = payload.text
+    else if (payload) text = JSON.stringify(payload, null, 2)
+  }
+  const links = payload && Array.isArray(payload.links) ? payload.links : []
+  const attachments = payload && Array.isArray(payload.attachments) ? payload.attachments : []
+  const loading = q.isLoading && !res
+
+  return jsxs(Dialog, {
+    open: Boolean(detail),
+    onOpenChange: open => {
+      if (!open) onClose()
+    },
+    children: jsxs(DialogContent, {
+      style: { width: 'min(780px, 94vw)', maxWidth: 'none' },
+      children: [
+        jsx(DialogHeader, {
+          children: jsxs('div', { style: { minWidth: 0 }, children: [
+            jsx(DialogTitle, { children: (detail && detail.title) || 'Details' }),
+            ok && payload && (payload.from || payload.subtitle || payload.date)
+              ? jsx(DialogDescription, {
+                  children: [payload.from || payload.subtitle, payload.date ? fmtWhen(payload.date) : ''].filter(Boolean).join(' · ')
+                })
+              : null
+          ] })
+        }),
+        loading
+          ? jsxs('div', { style: { display: 'flex', flexDirection: 'column', gap: 8 }, children: [
+              jsx(Skeleton, { style: { height: 14, width: '60%' } }),
+              jsx(Skeleton, { style: { height: 14, width: '90%' } })
+            ] })
+          : !ok
+            ? jsx('div', { style: { fontSize: 12, color: C.danger }, children: (res && res.error) || (q.error && q.error.message) || 'Could not load details' })
+            : jsxs('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 }, children: [
+                jsx('div', {
+                  style: {
+                    whiteSpace: 'pre-wrap',
+                    fontSize: 13,
+                    lineHeight: 1.5,
+                    color: C.primary,
+                    overflowY: 'auto',
+                    maxHeight: 'min(58vh, 560px)',
+                    border: `1px solid ${C.stroke}`,
+                    borderRadius: 8,
+                    padding: '10px 12px',
+                    background: 'color-mix(in srgb, var(--foreground, currentColor) 3%, transparent)'
+                  },
+                  children: text || '(empty)'
+                }),
+                links.length > 0
+                  ? jsxs('div', { style: { display: 'flex', flexDirection: 'column', gap: 4 }, children: [
+                      jsx('div', { style: { fontSize: 11, color: C.tertiary, textTransform: 'uppercase', letterSpacing: '0.04em' }, children: 'Links' }),
+                      ...links.slice(0, 8).map((url, i) =>
+                        jsx('div', {
+                          key: `dl-${i}`,
+                          role: 'link',
+                          tabIndex: 0,
+                          title: 'Open in browser',
+                          onClick: () => openExternal(url),
+                          onKeyDown: e => {
+                            if (e.key === 'Enter') openExternal(url)
+                          },
+                          style: { fontSize: 12, color: C.accent, cursor: 'pointer', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', textDecoration: 'underline', textUnderlineOffset: 2 },
+                          children: url
+                        })
+                      )
+                    ] })
+                  : null,
+                attachments.length > 0
+                  ? jsxs('div', { style: { display: 'flex', flexDirection: 'column', gap: 4 }, children: [
+                      jsx('div', { style: { fontSize: 11, color: C.tertiary, textTransform: 'uppercase', letterSpacing: '0.04em' }, children: 'Attachments' }),
+                      ...attachments.map((a, i) => jsx('div', { key: `at-${i}`, style: { fontSize: 12, color: C.secondary }, children: a.filename || a.name || 'attachment' }))
+                    ] })
+                  : null
+              ] }),
+        jsxs('div', { style: { display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }, children: [
+          jsx(Button, { variant: 'secondary', size: 'xs', type: 'button', onClick: onClose, children: 'Close' })
+        ] })
+      ]
+    })
+  })
 }
 
 function BoardPage({ rest, openExternal, boardId }) {
@@ -345,6 +467,8 @@ function BoardPage({ rest, openExternal, boardId }) {
     haptic('tap')
     query.refetch()
   }
+
+  const [detail, setDetail] = useState(null)
 
   const header = jsxs('div', {
     style: { display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 16 },
@@ -457,7 +581,7 @@ function BoardPage({ rest, openExternal, boardId }) {
               { style: wide ? { gridColumn: '1 / -1' } : undefined, children: jsx(Card, {
                 title: section.title || section.source || `Section ${i + 1}`,
                 right: section.source && sources[section.source] ? jsx(Badge, { size: 'xs', variant: 'outline', children: `${sources[section.source].ms || 0} ms` }) : null,
-                children: jsx(SectionBody, { section, src, openExternal })
+                children: jsx(SectionBody, { section, src, openExternal, onOpenDetail: setDetail })
               }) },
               `sec-${i}`
             )
@@ -469,7 +593,8 @@ function BoardPage({ rest, openExternal, boardId }) {
     jsx('div', {
       style: { marginTop: 16, fontSize: 11, color: C.tertiary },
       children: `Board definition: <hermes home>/boards/${boardId}.json · refreshes every ${board.refreshSeconds || 60} s while open`
-    })
+    }),
+    jsx(DetailModal, { rest, boardId, detail, onClose: () => setDetail(null), openExternal })
   ] })
 }
 
