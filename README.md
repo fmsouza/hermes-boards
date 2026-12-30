@@ -204,10 +204,31 @@ Ask the agent: *"create a board for the homelab with a probe on each app and a t
 It writes `~/.hermes/boards/<id>.json`; the `Boards` page and the board's own rail
 row appear (reload desktop plugins for the row).
 
+## Editing boards in the app
+
+The **Boards** screen has full CRUD:
+
+- **New board** (top right) opens an editor with the id field and a starter JSON
+  template. Saving writes `<hermes home>/boards/<id>.json`.
+- **Edit** on a board card (or on the board page header) opens the same editor
+  loaded with the current JSON; saving rewrites the file, clears its cache and
+  refreshes the page.
+- **Delete** (card or header) asks for confirmation and removes the JSON file;
+  its rail row, page and ⌘K command disappear on the next sync.
+- Saving runs simple checks and lists warnings (unknown source/section types,
+  a section pointing at a source that does not exist, a table without columns)
+  — warnings do not block saving.
+- `id` in the JSON must match the board id you type; renaming a board = create a
+  new one and delete the old.
+
 ## Backend routes
 
 | route | purpose |
 | --- | --- |
 | `GET /api/plugins/boards/boards` | board summaries + boards folders |
 | `GET /api/plugins/boards/run?board=<id>[&force=1]` | board definition + all sources resolved |
+| `GET /api/plugins/boards/source?board=<id>&name=<source>&<param>=<value>` | resolve one (parameterised / onDemand) source |
+| `GET /api/plugins/boards/board?id=<id>` | raw JSON text of one board file (editor) |
+| `POST /api/plugins/boards/board` | create/update a board: `{id, text}`, validated, returns warnings |
+| `DELETE /api/plugins/boards/board?id=<id>` | delete a board file |
 | `POST /api/plugins/boards/refresh` | clear the source cache |

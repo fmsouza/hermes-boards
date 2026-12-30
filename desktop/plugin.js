@@ -30,7 +30,7 @@ import {
   host,
   useQuery
 } from '@hermes/plugin-sdk'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { jsx, jsxs } from 'react/jsx-runtime'
 
 const ID = 'boards'
@@ -46,6 +46,8 @@ const C = {
   softBg: 'color-mix(in srgb, var(--foreground, currentColor) 4%, transparent)',
   hoverBg: 'color-mix(in srgb, var(--foreground, currentColor) 7%, transparent)'
 }
+
+let refreshBoardNav = () => {}
 
 const cardStyle = {
   border: `1px solid ${C.stroke}`,
@@ -469,6 +471,8 @@ function BoardPage({ rest, openExternal, boardId }) {
   }
 
   const [detail, setDetail] = useState(null)
+  const [editing, setEditing] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState(false)
 
   const header = jsxs('div', {
     style: { display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 16 },
@@ -507,6 +511,26 @@ function BoardPage({ rest, openExternal, boardId }) {
               jsx(StatusDot, { key: 'd', tone: ok ? 'good' : loading ? 'muted' : 'warn' }),
               ok ? 'live' : loading ? 'loading…' : 'error'
             ]
+          }),
+          jsx(Button, {
+            variant: 'secondary',
+            size: 'xs',
+            type: 'button',
+            onClick: () => setEditing(true),
+            children: jsxs('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 4 }, children: [
+              jsx(Codicon, { key: 'ic', name: 'edit', size: 12 }),
+              'Edit'
+            ] })
+          }),
+          jsx(Button, {
+            variant: 'secondary',
+            size: 'xs',
+            type: 'button',
+            onClick: () => setConfirmDelete(true),
+            children: jsxs('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 4 }, children: [
+              jsx(Codicon, { key: 'ic', name: 'trash', size: 12 }),
+              'Delete'
+            ] })
           }),
           jsx(Button, {
             variant: 'secondary',
@@ -594,8 +618,236 @@ function BoardPage({ rest, openExternal, boardId }) {
       style: { marginTop: 16, fontSize: 11, color: C.tertiary },
       children: `Board definition: <hermes home>/boards/${boardId}.json · refreshes every ${board.refreshSeconds || 60} s while open`
     }),
-    jsx(DetailModal, { rest, boardId, detail, onClose: () => setDetail(null), openExternal })
+    jsx(DetailModal, { rest, boardId, detail, onClose: () => setDetail(null), openExternal }),
+    editing
+      ? jsx(BoardEditor, {
+          rest,
+          mode: 'edit',
+          boardId,
+          onClose: () => setEditing(false),
+          onSaved: () => query.refetch()
+        })
+      : null,
+    confirmDelete
+      ? jsx(DeleteBoardDialog, {
+          rest,
+          boardId,
+          title: board.title || boardId,
+          onClose: () => setConfirmDelete(false),
+          onDeleted: () => {
+            setConfirmDelete(false)
+            host.navigate('/boards')
+          }
+        })
+      : null
   ] })
+}
+
+const NEW_BOARD_TEMPLATE = `{
+  "id": "my-board",
+  "title": "My Board",
+  "description": "",
+  "icon": "dashboard",
+  "order": 100,
+  "refreshSeconds": 60,
+  "sources": {
+    "status": {"type": "probe", "items": [{"name": "Example", "url": "https://example.com"}]}
+  },
+  "stats": [],
+  "sections": [
+    {"title": "Status", "type": "probes", "source": "status", "wide": true}
+  ]
+}`
+
+const fieldStyle = {
+  width: '100%',
+  boxSizing: 'border-box',
+  border: `1px solid ${C.stroke}`,
+  borderRadius: 8,
+  padding: '8px 10px',
+  fontSize: 12,
+  color: C.primary,
+  background: 'transparent',
+  outline: 'none'
+}
+
+function BoardEditor({ rest, mode, boardId, onClose, onSaved }) {
+  const isNew = mode === 'create'
+  const q = useQuery({
+    queryKey: ['boards', 'file', boardId],
+    queryFn: () => rest(`/board?id=${encodeURIComponent(boardId)}`),
+    enabled: !isNew && Boolean(boardId),
+    staleTime: 0,
+    retry: 1
+  })
+  const [text, setText] = useState(isNew ? NEW_BOARD_TEMPLATE : '')
+  const [idVal, setIdVal] = useState(isNew ? '' : boardId || '')
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const [saved, setSaved] = useState(null)
+
+  useEffect(() => {
+    if (!isNew && q.data && q.data.ok) {
+      setText(q.data.text || '')
+      setIdVal(q.data.id || boardId)
+    }
+  }, [isNew, q.data, boardId])
+
+  const save = async () => {
+    setError('')
+    const id = String((isNew ? idVal : boardId || idVal) || '').trim()
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(id)) {
+      setError('Board id must start with a letter or digit and use only letters, digits, dot, dash or underscore.')
+      return
+    }
+    setSaving(true)
+    try {
+      const res = await rest('/board', { method: 'POST', body: { id, text } })
+      if (res && res.ok) {
+        setSaved(res)
+        haptic('tap')
+        try {
+          refreshBoardNav()
+        } catch (err) {}
+        if (onSaved) onSaved(res.id, res.created)
+      } else {
+        setError((res && res.error) || 'Save failed')
+      }
+    } catch (err) {
+      setError((err && err.message) || String(err))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const loadingText = !isNew && q.isLoading && !text
+
+  return jsxs(Dialog, {
+    open: true,
+    onOpenChange: open => {
+      if (!open) onClose()
+    },
+    children: jsxs(DialogContent, {
+      style: { width: 'min(860px, 94vw)', maxWidth: 'none' },
+      children: [
+        jsx(DialogHeader, {
+          children: jsxs('div', { style: { minWidth: 0 }, children: [
+            jsx(DialogTitle, { children: isNew ? 'New board' : `Edit ${boardId}` }),
+            jsx(DialogDescription, {
+              children: isNew
+                ? 'A board is a JSON file in <hermes home>/boards/. Give it an id and edit the JSON.'
+                : 'Edit the board JSON. Saving rewrites its file and refreshes the board.'
+            })
+          ] })
+        }),
+        loadingText
+          ? jsxs('div', { style: { display: 'flex', flexDirection: 'column', gap: 8 }, children: [
+              jsx(Skeleton, { style: { height: 14, width: '50%' } }),
+              jsx(Skeleton, { style: { height: 200, width: '100%' } })
+            ] })
+          : jsxs('div', { style: { display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 }, children: [
+              jsxs('div', { style: { display: 'flex', alignItems: 'center', gap: 8 }, children: [
+                jsx('span', { style: { fontSize: 12, color: C.secondary, width: 42 }, children: 'Id' }),
+                jsx('input', {
+                  value: idVal,
+                  disabled: !isNew || Boolean(saved),
+                  placeholder: 'my-board',
+                  spellCheck: false,
+                  onChange: e => setIdVal(e.target.value),
+                  style: { ...fieldStyle, flex: '1 1 auto', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace' }
+                })
+              ] }),
+              jsx('textarea', {
+                value: text,
+                disabled: Boolean(saved),
+                spellCheck: false,
+                wrap: 'off',
+                onChange: e => setText(e.target.value),
+                style: {
+                  ...fieldStyle,
+                  height: 'min(54vh, 520px)',
+                  resize: 'vertical',
+                  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                  lineHeight: 1.45,
+                  whiteSpace: 'pre',
+                  overflow: 'auto',
+                  tabSize: 2
+                }
+              }),
+              error
+                ? jsx('div', { style: { fontSize: 12, color: C.danger, lineHeight: 1.45, whiteSpace: 'pre-wrap' }, children: error })
+                : null,
+              saved
+                ? jsxs('div', { style: { display: 'flex', flexDirection: 'column', gap: 4 }, children: [
+                    jsx('div', { style: { fontSize: 12, color: C.primary }, children: saved.created ? `Board "${saved.id}" created.` : `Board "${saved.id}" saved.` }),
+                    (saved.warnings || []).length > 0
+                      ? jsxs('div', { style: { fontSize: 11, color: C.warn, lineHeight: 1.45 }, children: [
+                          jsx('div', { children: 'Checks:' }),
+                          ...saved.warnings.map((w, i) => jsx('div', { key: `w-${i}` }, `• ${w}`))
+                        ] })
+                      : null
+                  ] })
+                : null
+            ] }),
+        jsxs('div', { style: { display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 6 }, children: [
+          saved
+            ? jsx(Button, { variant: 'secondary', size: 'xs', type: 'button', onClick: onClose, children: 'Close' })
+            : jsx(Button, { variant: 'secondary', size: 'xs', type: 'button', onClick: onClose, children: 'Cancel' }),
+          saved
+            ? null
+            : jsx(Button, { variant: 'default', size: 'xs', type: 'button', onClick: save, disabled: saving || !text.trim(), children: saving ? 'Saving…' : isNew ? 'Create board' : 'Save' })
+        ] })
+      ]
+    })
+  })
+}
+
+function DeleteBoardDialog({ rest, boardId, title, onClose, onDeleted }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const del = async () => {
+    setBusy(true)
+    setError('')
+    try {
+      const res = await rest(`/board?id=${encodeURIComponent(boardId)}`, { method: 'DELETE' })
+      if (res && res.ok) {
+        haptic('tap')
+        try {
+          refreshBoardNav()
+        } catch (err) {}
+        if (onDeleted) onDeleted(boardId)
+        else onClose()
+      } else {
+        setError((res && res.error) || 'Delete failed')
+      }
+    } catch (err) {
+      setError((err && err.message) || String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return jsxs(Dialog, {
+    open: true,
+    onOpenChange: open => {
+      if (!open) onClose()
+    },
+    children: jsxs(DialogContent, {
+      style: { width: 'min(460px, 92vw)', maxWidth: 'none' },
+      children: [
+        jsx(DialogHeader, {
+          children: jsxs('div', { style: { minWidth: 0 }, children: [
+            jsx(DialogTitle, { children: 'Delete board' }),
+            jsx(DialogDescription, { children: `${title || boardId} (${boardId}) will be removed: its JSON file is deleted and the page goes away. This cannot be undone.` })
+          ] })
+        }),
+        error ? jsx('div', { style: { fontSize: 12, color: C.danger }, children: error }) : null,
+        jsxs('div', { style: { display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 6 }, children: [
+          jsx(Button, { variant: 'secondary', size: 'xs', type: 'button', onClick: onClose, children: 'Cancel' }),
+          jsx(Button, { variant: 'destructive', size: 'xs', type: 'button', onClick: del, disabled: busy, children: busy ? 'Deleting…' : 'Delete board' })
+        ] })
+      ]
+    })
+  })
 }
 
 function BoardsIndexPage({ rest, openExternal }) {
@@ -607,6 +859,8 @@ function BoardsIndexPage({ rest, openExternal }) {
   const list = (query.data && query.data.boards) || []
   const dirs = (query.data && query.data.dirs) || []
   const loading = query.isLoading && !query.data
+  const [editor, setEditor] = useState(null)
+  const [toDelete, setToDelete] = useState(null)
 
   const header = jsxs('div', { style: { display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 16 }, children: [
     jsx('div', {
@@ -616,7 +870,17 @@ function BoardsIndexPage({ rest, openExternal }) {
     jsxs('div', { style: { flex: '1 1 220px', minWidth: 200 }, children: [
       jsx('div', { style: { fontSize: 18, fontWeight: 600, color: C.primary }, children: 'Boards' }),
       jsx('div', { style: { fontSize: 12, color: C.tertiary, marginTop: 2 }, children: 'Dashboards defined as JSON files in the boards folder' })
-    ] })
+    ] }),
+    jsx('div', { style: { marginLeft: 'auto' }, children: jsx(Button, {
+      variant: 'default',
+      size: 'xs',
+      type: 'button',
+      onClick: () => setEditor({ mode: 'create' }),
+      children: jsxs('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 4 }, children: [
+        jsx(Codicon, { key: 'ic', name: 'add', size: 12 }),
+        'New board'
+      ] })
+    }) })
   ] })
 
   if (loading) {
@@ -648,12 +912,61 @@ function BoardsIndexPage({ rest, openExternal }) {
               jsx('div', { style: { width: 30, height: 30, borderRadius: 8, display: 'grid', placeItems: 'center', background: C.softBg, border: `1px solid ${C.stroke}`, color: hover ? C.accent : C.secondary }, children: jsx(Codicon, { name: b.icon || 'dashboard', size: 16 }) }),
               jsxs('div', { style: { flex: '1 1 auto', minWidth: 0 }, children: [
                 jsx('div', { style: { fontSize: 13, fontWeight: 600, color: hover ? C.accent : C.primary }, children: b.title }),
-                jsx('div', { style: { fontSize: 11, color: C.tertiary, marginTop: 2 }, children: b.description || b.id })
+                jsx('div', { style: { fontSize: 11, color: C.tertiary, marginTop: 2 }, children: b.description || b.id }),
+                jsxs('div', { style: { display: 'flex', gap: 6, marginTop: 8 }, children: [
+                  jsx(Button, {
+                    variant: 'secondary',
+                    size: 'xs',
+                    type: 'button',
+                    onClick: e => {
+                      e.stopPropagation()
+                      setEditor({ mode: 'edit', boardId: b.id })
+                    },
+                    children: jsxs('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 4 }, children: [
+                      jsx(Codicon, { key: 'ic', name: 'edit', size: 11 }),
+                      'Edit'
+                    ] })
+                  }),
+                  jsx(Button, {
+                    variant: 'secondary',
+                    size: 'xs',
+                    type: 'button',
+                    onClick: e => {
+                      e.stopPropagation()
+                      setToDelete({ id: b.id, title: b.title })
+                    },
+                    children: jsxs('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 4 }, children: [
+                      jsx(Codicon, { key: 'ic', name: 'trash', size: 11 }),
+                      'Delete'
+                    ] })
+                  })
+                ] })
               ] })
             ] })
           }, `board-${b.id}`))
         }),
-    jsx('div', { style: { marginTop: 16, fontSize: 11, color: C.tertiary }, children: 'Create a board by writing <hermes home>/boards/<id>.json — see the plugin README for the schema.' })
+    jsx('div', { style: { marginTop: 16, fontSize: 11, color: C.tertiary }, children: 'Boards live as JSON files in <hermes home>/boards/. Use New board / Edit / Delete here, or edit the file directly.' }),
+    editor
+      ? jsx(BoardEditor, {
+          rest,
+          mode: editor.mode,
+          boardId: editor.boardId,
+          onClose: () => setEditor(null),
+          onSaved: () => query.refetch()
+        })
+      : null,
+    toDelete
+      ? jsx(DeleteBoardDialog, {
+          rest,
+          boardId: toDelete.id,
+          title: toDelete.title,
+          onClose: () => setToDelete(null),
+          onDeleted: () => {
+            setToDelete(null)
+            query.refetch()
+          }
+        })
+      : null
   ] })
 }
 
@@ -756,6 +1069,7 @@ export default {
           if (attempt < 8) ctx.setTimeout(() => syncBoards(attempt + 1), Math.min(15000, 1500 * (attempt + 1)))
         })
     }
+    refreshBoardNav = () => syncBoards(99)
     syncBoards(0)
     try {
       ctx.setInterval(() => syncBoards(99), 30000)

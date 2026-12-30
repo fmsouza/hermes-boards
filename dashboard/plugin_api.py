@@ -416,3 +416,126 @@ async def refresh():
     with _cache_lock:
         _cache.clear()
     return {"ok": True}
+
+
+# ---------------------------------------------------------------------------
+# Board CRUD — the in-app editor on the Boards screen
+# ---------------------------------------------------------------------------
+
+def _primary_boards_dir() -> Path:
+    return _hermes_home() / "boards"
+
+
+def _board_file(board_id: str) -> Path | None:
+    for d in (_primary_boards_dir(), Path.home() / ".hermes" / "boards"):
+        p = d / f"{board_id}.json"
+        if p.exists():
+            return p
+    return None
+
+
+def _drop_board_cache(board_id: str) -> None:
+    with _cache_lock:
+        for k in [k for k in _cache if k == board_id or k.startswith(board_id + "/")]:
+            _cache.pop(k, None)
+
+
+def _validate_board(data: dict) -> list[str]:
+    warnings: list[str] = []
+    ok_sources = {"probe", "http_json", "http_text", "file", "command"}
+    ok_sections = {"probes", "list", "table", "markdown", "links"}
+    sources = data.get("sources") or {}
+    if not isinstance(sources, dict):
+        warnings.append("sources must be an object")
+        sources = {}
+    for name, cfg in sources.items():
+        t = str((cfg or {}).get("type") or "").lower() if isinstance(cfg, dict) else ""
+        if t not in ok_sources:
+            warnings.append(f"source '{name}': unknown type '{t or '?'}'")
+    for i, sec in enumerate(data.get("sections") or []):
+        if not isinstance(sec, dict):
+            warnings.append(f"section {i + 1}: must be an object")
+            continue
+        t = str(sec.get("type") or "markdown").lower()
+        if t not in ok_sections:
+            warnings.append(f"section {i + 1} ('{sec.get('title') or ''}'): unknown type '{t}'")
+        src = sec.get("source")
+        if src and src not in sources:
+            warnings.append(f"section {i + 1}: source '{src}' is not defined")
+        if t == "table" and not sec.get("columns"):
+            warnings.append(f"section {i + 1}: a table needs columns")
+    for i, st in enumerate(data.get("stats") or []):
+        src = st.get("source") if isinstance(st, dict) else None
+        if src and src not in sources:
+            warnings.append(f"stat {i + 1}: source '{src}' is not defined")
+    return warnings
+
+
+@router.get("/board")
+async def get_board(id: str):
+    """Raw JSON text of one board file (for the editor)."""
+    if not BOARD_ID_RE.match(id or ""):
+        return {"ok": False, "error": "invalid board id"}
+    path = _board_file(id)
+    if not path:
+        return {"ok": False, "error": f"board '{id}' not found"}
+    try:
+        return {"ok": True, "id": id, "path": str(path), "text": path.read_text(encoding="utf-8")}
+    except Exception as exc:
+        return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+
+
+@router.post("/board")
+async def save_board(request: Request):
+    """Create or update a board: body {id, text}. Validates and writes the JSON file."""
+    try:
+        body = await request.json()
+    except Exception:
+        return {"ok": False, "error": "invalid request body"}
+    board_id = str(body.get("id") or "").strip()
+    text = body.get("text")
+    if not BOARD_ID_RE.match(board_id):
+        return {"ok": False, "error": "board id must start with a letter/digit and use only letters, digits, dot, dash or underscore"}
+    if not isinstance(text, str):
+        return {"ok": False, "error": "text (the board JSON) is required"}
+    try:
+        data = json.loads(text)
+    except Exception:
+        try:
+            data = json.loads(_strip_comments(text))
+        except Exception as exc:
+            return {"ok": False, "error": f"invalid JSON: {exc}"}
+    if not isinstance(data, dict):
+        return {"ok": False, "error": "the board must be a JSON object"}
+    declared = str(data.get("id") or "").strip()
+    existing = _board_file(board_id)
+    if declared and declared != board_id:
+        return {"ok": False, "error": f"the JSON says id '{declared}' but the board id is '{board_id}' — make them match"}
+    data["id"] = board_id
+    target = existing or (_primary_boards_dir() / f"{board_id}.json")
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        normalized = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+        tmp = target.with_name(target.name + f".tmp.{os.getpid()}")
+        tmp.write_text(normalized, encoding="utf-8")
+        os.replace(tmp, target)
+    except Exception as exc:
+        return {"ok": False, "error": f"could not write {target}: {exc}"}
+    _drop_board_cache(board_id)
+    return {"ok": True, "id": board_id, "path": str(target), "created": existing is None, "warnings": _validate_board(data)}
+
+
+@router.delete("/board")
+async def delete_board(id: str):
+    """Delete one board file."""
+    if not BOARD_ID_RE.match(id or ""):
+        return {"ok": False, "error": "invalid board id"}
+    path = _board_file(id)
+    if not path:
+        return {"ok": False, "error": f"board '{id}' not found"}
+    try:
+        path.unlink()
+    except Exception as exc:
+        return {"ok": False, "error": f"could not delete {path}: {exc}"}
+    _drop_board_cache(id)
+    return {"ok": True, "id": id}
