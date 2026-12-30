@@ -39,39 +39,47 @@
       "source": "ops",
       "path": "derived.stats.0.value",
       "hintSource": "ops",
-      "hintPath": "derived.stats.0.hint"
+      "hintPath": "derived.stats.0.hint",
+      "tonePath": "derived.stats.0.tone"
     },
     {
       "label": "Open issues",
       "source": "ops",
       "path": "derived.stats.1.value",
       "hintSource": "ops",
-      "hintPath": "derived.stats.1.hint"
+      "hintPath": "derived.stats.1.hint",
+      "tonePath": "derived.stats.1.tone"
     },
     {
       "label": "Needs Fred",
       "source": "ops",
       "path": "derived.stats.2.value",
       "hintSource": "ops",
-      "hintPath": "derived.stats.2.hint"
+      "hintPath": "derived.stats.2.hint",
+      "tonePath": "derived.stats.2.tone"
     },
     {
       "label": "Weekly reach",
       "source": "ops",
       "path": "derived.stats.3.value",
       "hintSource": "ops",
-      "hintPath": "derived.stats.3.hint"
+      "hintPath": "derived.stats.3.hint",
+      "tonePath": "derived.stats.3.tone"
     }
   ],
   "sections": [
     {
       "title": "Product",
+      "subtitle": "live availability",
+      "icon": "globe",
       "type": "probes",
       "source": "probes",
       "wide": true
     },
     {
       "title": "Needs Fred",
+      "subtitle": "open escalations + report asks",
+      "icon": "warning",
       "type": "list",
       "source": "ops",
       "path": "derived.needs_rows",
@@ -83,6 +91,8 @@
     },
     {
       "title": "Support inbox",
+      "subtitle": "click a message to read it",
+      "icon": "mail",
       "type": "list",
       "source": "ops",
       "path": "derived.mail_rows",
@@ -91,24 +101,33 @@
         "title": "title",
         "subtitle": "subtitle",
         "badge": "badge",
+        "badgeVariants": {
+          "system": "muted",
+          "audience": "default"
+        },
         "detail": {
           "source": "message",
           "param": "uid",
-          "valuePath": "uid"
+          "valuePath": "uid",
+          "render": "text"
         }
       }
     },
     {
       "title": "Weekly report",
+      "subtitle": "latest Portavia weekly",
+      "icon": "note",
       "type": "markdown",
       "source": "ops",
       "path": "derived.report_text",
       "wide": true,
-      "maxHeight": 420,
+      "maxHeight": 460,
       "maxChars": 8000
     },
     {
       "title": "Product issues",
+      "subtitle": "portavia/portavia-app on Gitea \u2014 click to open",
+      "icon": "issues",
       "type": "list",
       "source": "ops",
       "path": "derived.issue_rows",

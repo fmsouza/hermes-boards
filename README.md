@@ -204,6 +204,33 @@ Ask the agent: *"create a board for the homelab with a probe on each app and a t
 It writes `~/.hermes/boards/<id>.json`; the `Boards` page and the board's own rail
 row appear (reload desktop plugins for the row).
 
+## Styling & typography options
+
+Boards are rendered with a typographic scale (page title, uppercase section labels,
+tabular numerals in stats, body text, captions) and every section type has a
+designed layout. Options you can set in the JSON:
+
+- `markdown` sections render real markdown: `#`–`####` headings, `**bold**`,
+  `*italic*`, `` `code` ``, bullet and numbered lists, fenced code blocks,
+  `---` rules, `[label](url)` and bare URLs (clickable). No raw text wall.
+- Section header: optional `"icon": "<codicon>"` and `"subtitle": "…"` next to
+  the title; `"wide": true` spans the grid; tables are always wide.
+- Stats: `"tone": "default|accent|warn|danger|muted"` or `"tonePath"` to read the
+  tone from source data (e.g. `"derived.stats.2.tone"`) — colors the big number
+  and highlights what needs attention.
+- Lists: `"badgeVariants": {"system": "muted", "audience": "default"}` maps row
+  badge values to app Badge variants (default, muted, success, warn, destructive,
+  outline); rows show a hairline separator, hover tint, title/subtitle hierarchy,
+  right-side badge + chevron/eye icon; `detail.render: "markdown"` renders the
+  detail modal body as markdown (default `text` keeps pre-wrap text).
+- `probes` render as rounded chips: status dot, name, `HTTP 200 · 24 ms` (or the
+  error), wrapping across the card.
+- `links` rows take an optional `description` and show the external-link glyph.
+- `table` columns can set `"align": "right"` for numeric columns; the first
+  column is emphasized.
+- Board-level: `title`, `description`, `icon`, plus per-board colors from the
+  app's theme variables (light/dark follow the app).
+
 ## Editing boards in the app
 
 The **Boards** screen has full CRUD:

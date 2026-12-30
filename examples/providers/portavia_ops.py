@@ -656,31 +656,37 @@ def _overview_cli() -> dict:
     # report text block for markdown
     report_lines = []
     if report.get("ok"):
-        report_lines.append(f"**{report.get('title') or report.get('file') or 'Weekly report'}**")
+        report_lines.append(f"## {report.get('title') or report.get('file') or 'Weekly report'}")
         if metrics:
-            report_lines.append(
-                " · ".join(
-                    f"{label}: {metrics.get(key)}"
-                    for key, label in (
-                        ("followers", "Followers"),
-                        ("views", "Views"),
-                        ("viewers", "Viewers"),
-                        ("interactions", "Interactions"),
-                        ("posts", "Posts"),
-                        ("dms", "DMs"),
-                        ("comments", "Comments"),
-                        ("audienceEmails", "Audience mail"),
-                    )
-                    if metrics.get(key) is not None
-                )
-            )
+            bits = []
+            for key, label in (
+                ("followers", "Followers"),
+                ("views", "Views"),
+                ("viewers", "Viewers"),
+                ("interactions", "Interactions"),
+                ("posts", "Posts"),
+                ("dms", "DMs"),
+                ("comments", "Comments"),
+                ("audienceEmails", "Audience mail"),
+            ):
+                if metrics.get(key) is not None:
+                    val = metrics[key]
+                    if key == "followers" and metrics.get("followersDelta"):
+                        val = f"{val} (+{metrics['followersDelta']})"
+                    bits.append(f"**{label}** {val}")
+            report_lines.append(" · ".join(bits))
         if report.get("opinion"):
             report_lines.append("")
-            report_lines.append("Opinion:")
+            report_lines.append("### Opinion")
             report_lines.extend(f"- {o}" for o in report["opinion"][:4])
         if report.get("scheduled"):
             report_lines.append("")
-            report_lines.append(f"Scheduled: {re.sub(r'^Scheduled[^:]*:\\s*', '', report['scheduled'], flags=re.I)}")
+            report_lines.append("### Scheduled")
+            sched = re.sub(r"^Scheduled[^:]*:\\s*", "", report["scheduled"], flags=re.I)
+            report_lines.append(sched)
+        if report.get("file"):
+            report_lines.append("")
+            report_lines.append(f"*Report file: `{report['file']}`*")
     else:
         report_lines.append(report.get("error") or "No weekly report available on this instance.")
 
@@ -691,12 +697,13 @@ def _overview_cli() -> dict:
                 "label": "Support inbox",
                 "value": mail.get("inbox"),
                 "hint": f"{mail.get('unseen')} unseen · {mail.get('audience24h')} audience in 24h",
+                "tone": "default",
             }
         )
     else:
         stats.append({"label": "Support inbox", "value": None, "hint": mail.get("error") or "not configured"})
     if gitea.get("ok"):
-        stats.append({"label": "Open issues", "value": len(issues), "hint": gitea.get("repo") or "Gitea"})
+        stats.append({"label": "Open issues", "value": len(issues), "hint": gitea.get("repo") or "Gitea", "tone": "default"})
     else:
         stats.append({"label": "Open issues", "value": None, "hint": gitea.get("error") or "not configured"})
     stats.append(
@@ -704,6 +711,7 @@ def _overview_cli() -> dict:
             "label": "Needs Fred",
             "value": len(needs_rows),
             "hint": f"{len(escal_open)} open escalation{'s' if len(escal_open) != 1 else ''} · {len([t for t in report_needs if not re.search(r'resolved|closed|done', t, flags=re.I)])} from latest report",
+            "tone": "warn" if len(needs_rows) > 0 else "muted",
         }
     )
     if report.get("ok") and metrics.get("views") is not None:
@@ -712,6 +720,7 @@ def _overview_cli() -> dict:
                 "label": "Weekly reach",
                 "value": f"{metrics.get('views')} views",
                 "hint": f"{metrics.get('followers')} followers" + (f" (+{metrics.get('followersDelta')})" if metrics.get("followersDelta") else "") + f" · {report.get('file') or ''}",
+                "tone": "accent",
             }
         )
     else:
