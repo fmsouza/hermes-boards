@@ -1,0 +1,70 @@
+{
+  "id": "sites",
+  "title": "Sites",
+  "description": "public front doors \u2014 uptime and links",
+  "icon": "globe",
+  "order": 60,
+  "refreshSeconds": 60,
+  "sources": {
+    "sites": {
+      "type": "probe",
+      "items": [
+        {
+          "name": "Portavia",
+          "url": "https://portavia.app"
+        },
+        {
+          "name": "My Portavia",
+          "url": "https://my.portavia.app"
+        },
+        {
+          "name": "Hermes",
+          "url": "https://hermes.gaialab.space"
+        },
+        {
+          "name": "Hermes Pera",
+          "url": "https://hermes-pera.gaialab.space"
+        },
+        {
+          "name": "Hermes Rosana",
+          "url": "https://hermes-rosana.gaialab.space"
+        },
+        {
+          "name": "Gitea",
+          "url": "https://gitea.gaialab.space"
+        }
+      ]
+    }
+  },
+  "stats": [],
+  "sections": [
+    {
+      "title": "Front doors",
+      "type": "probes",
+      "source": "sites",
+      "wide": true
+    },
+    {
+      "title": "Links",
+      "type": "links",
+      "items": [
+        {
+          "label": "Portavia site",
+          "url": "https://portavia.app"
+        },
+        {
+          "label": "My Portavia",
+          "url": "https://my.portavia.app"
+        },
+        {
+          "label": "Gitea",
+          "url": "https://gitea.gaialab.space"
+        },
+        {
+          "label": "Boards plugin repo",
+          "url": "https://gitea.gaialab.space/gaialab/hermes-boards"
+        }
+      ]
+    }
+  ]
+}

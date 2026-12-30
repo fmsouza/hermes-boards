@@ -1,0 +1,25 @@
+{
+  "id": "portavia-weekly",
+  "title": "Portavia Weekly",
+  "description": "latest weekly report from the Portavia agent",
+  "icon": "note",
+  "order": 70,
+  "refreshSeconds": 300,
+  "sources": {
+    "report": {
+      "type": "file",
+      "glob": "~/.hermes/profiles/portavia/workspace/reports/*.md"
+    }
+  },
+  "sections": [
+    {
+      "title": "Latest report",
+      "type": "markdown",
+      "source": "report",
+      "path": "text",
+      "wide": true,
+      "maxHeight": 560,
+      "maxChars": 8000
+    }
+  ]
+}
