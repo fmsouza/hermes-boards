@@ -187,8 +187,6 @@ is the usual way to build a board over a script (`python3 scripts/probe.py …`)
 - `examples/boards/portavia-ops.json` + `examples/providers/portavia_ops.py` —
   business-ops board: site probes, support inbox list with a **read-in-modal**
   detail source, clickable Gitea issues, escalations and the weekly report.
-- `examples/boards/portavia.json` + `examples/providers/portavia_trips.py` —
-  personal trips board (Portavia MCP): stats, trips table, follow-ups.
 
 Install a provider script where the board's command expects it, e.g.:
 
