@@ -205,6 +205,32 @@ Ask the agent: *"create a board for the homelab with a probe on each app and a t
 It writes `~/.hermes/boards/<id>.json`; the `Boards` page and the board's own rail
 row appear (reload desktop plugins for the row).
 
+## Cron job results board
+
+Show Hermes scheduled jobs and their results as a board instead of hunting for
+messages (`examples/boards/cron-jobs.json` + `examples/providers/cron_jobs.py`):
+
+- Provider `cron_jobs.py` reads a profile's cron store (`<home>/cron` or
+  `~/.hermes/profiles/<profile>/cron`): `jobs.json` plus the per-run
+  `output/<job>/<YYYY-MM-DD_HH-MM-SS>.md` files, extracting the text after the
+  last `## Response` header (or the monitor status header for script-only jobs).
+  - `cron_jobs.py overview --profile <profile|default>` → stats (Jobs / Healthy /
+    Attention / Next run), `jobs_rows` (schedule, delivery, last status, next
+    run), `needs_rows` (failing/paused/stuck) and `runs_rows` (latest 20 runs).
+  - `cron_jobs.py response --profile <p> --job <id> [--run <stamp>]` → `data.text`
+    + `markdown: true` for the read modal; an unresolved `{run}` placeholder
+    means "latest run".
+- Board layout: `Needs attention` (empty = all healthy), `Scheduled jobs` (click a
+  job → latest result in the modal), `Recent runs` (click a run → that run's
+  result).
+- **Multi-param detail rows:** `detail.params` maps query-param names to row
+  fields, e.g. `{"source": "result", "params": {"job": "job", "run": "run"}}`,
+  rendered as `&job=<row.job>&run=<row.run>` on `/source` (the single
+  `param`/`valuePath` form still works).
+- Scope it to the profile that owns the jobs with `"agents": ["<profile>"]` (or
+  put the file in that profile's `boards/` dir). `refreshSeconds` controls how
+  often the overview is re-read.
+
 ## Styling & typography options
 
 Boards are rendered with a typographic scale (page title, uppercase section labels,

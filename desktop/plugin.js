@@ -368,10 +368,21 @@ function ListSection({ section, src, openExternal, onOpenDetail }) {
       let open
       if (typeof url === 'string' && /^https?:\/\//.test(url)) open = () => openExternal(url)
       else if (detail && onOpenDetail) {
-        const param = detail.param || 'id'
-        const value = pick(row, detail.valuePath || param)
-        if (value !== undefined && value !== null && value !== '') {
-          open = () => onOpenDetail({ source: detail.source, param, value, title, render: detail.render || 'text' })
+        let params = null
+        if (detail.params && typeof detail.params === 'object') {
+          const built = {}
+          for (const [k, field] of Object.entries(detail.params)) {
+            const v = pick(row, field)
+            if (v !== undefined && v !== null && v !== '') built[k] = v
+          }
+          if (Object.keys(built).length > 0) params = built
+        } else {
+          const param = detail.param || 'id'
+          const value = pick(row, detail.valuePath || param)
+          if (value !== undefined && value !== null && value !== '') params = { [param]: value }
+        }
+        if (params) {
+          open = () => onOpenDetail({ source: detail.source, params, title, render: detail.render || 'text' })
         }
       }
       const badgeVariant = badge !== undefined && badge !== null && badge !== '' ? variants[display(badge)] || 'outline' : 'outline'
@@ -726,12 +737,15 @@ function SectionBody({ section, src, openExternal, onOpenDetail }) {
 
 function DetailModal({ rest, boardId, detail, onClose, openExternal }) {
   const agent = useAgentProfile()
+  const detailParams = detail ? detail.params || (detail.param || detail.value !== undefined ? { [detail.param || 'id']: detail.value } : {}) : {}
+  const detailQs = Object.entries(detailParams)
+    .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
+    .join('&')
   const q = useQuery({
-    queryKey: ['boards', 'source', boardId, detail && detail.source, detail && detail.value, agent || ''],
+    queryKey: ['boards', 'source', boardId, detail && detail.source, detailQs, agent || ''],
     queryFn: () => {
-      const p = detail.param || 'id'
       return rest(
-        withAgent(`/source?board=${encodeURIComponent(boardId)}&name=${encodeURIComponent(detail.source)}&${encodeURIComponent(p)}=${encodeURIComponent(detail.value)}`, agent)
+        withAgent(`/source?board=${encodeURIComponent(boardId)}&name=${encodeURIComponent(detail.source)}${detailQs ? `&${detailQs}` : ''}`, agent)
       )
     },
     enabled: Boolean(detail),

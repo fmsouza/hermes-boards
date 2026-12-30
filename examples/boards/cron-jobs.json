@@ -1,0 +1,122 @@
+{
+  "id": "cron-jobs",
+  "title": "Scheduled Jobs",
+  "description": "scheduled jobs results (set --profile and scope with agents as needed)",
+  "icon": "clock",
+  "order": 60,
+  "refreshSeconds": 60,
+  "sources": {
+    "jobs": {
+      "type": "command",
+      "command": "python3 ~/.hermes/boards/scripts/cron_jobs.py overview --profile default",
+      "json": true,
+      "timeout": 60
+    },
+    "result": {
+      "type": "command",
+      "command": "python3 ~/.hermes/boards/scripts/cron_jobs.py response --profile default --job {job} --run {run}",
+      "json": true,
+      "timeout": 45,
+      "onDemand": true
+    }
+  },
+  "stats": [
+    {
+      "label": "Jobs",
+      "source": "jobs",
+      "path": "derived.stats.0.value",
+      "hintSource": "jobs",
+      "hintPath": "derived.stats.0.hint",
+      "tonePath": "derived.stats.0.tone"
+    },
+    {
+      "label": "Healthy",
+      "source": "jobs",
+      "path": "derived.stats.1.value",
+      "hintSource": "jobs",
+      "hintPath": "derived.stats.1.hint",
+      "tonePath": "derived.stats.1.tone"
+    },
+    {
+      "label": "Attention",
+      "source": "jobs",
+      "path": "derived.stats.2.value",
+      "hintSource": "jobs",
+      "hintPath": "derived.stats.2.hint",
+      "tonePath": "derived.stats.2.tone"
+    },
+    {
+      "label": "Next run",
+      "source": "jobs",
+      "path": "derived.stats.3.value",
+      "hintSource": "jobs",
+      "hintPath": "derived.stats.3.hint",
+      "tonePath": "derived.stats.3.tone"
+    }
+  ],
+  "sections": [
+    {
+      "title": "Needs attention",
+      "subtitle": "failing, paused or stuck jobs",
+      "icon": "warning",
+      "type": "list",
+      "source": "jobs",
+      "path": "derived.needs_rows",
+      "wide": true,
+      "item": {
+        "title": "title",
+        "subtitle": "subtitle"
+      },
+      "empty": "All jobs healthy."
+    },
+    {
+      "title": "Scheduled jobs",
+      "subtitle": "click a job to read its latest result",
+      "icon": "clock",
+      "type": "list",
+      "source": "jobs",
+      "path": "derived.jobs_rows",
+      "wide": true,
+      "item": {
+        "title": "title",
+        "subtitle": "subtitle",
+        "badge": "badge",
+        "badgeVariants": {
+          "scheduled": "default",
+          "completed": "muted",
+          "paused": "warn"
+        },
+        "meta": "meta",
+        "detail": {
+          "source": "result",
+          "params": {
+            "job": "id"
+          },
+          "render": "markdown"
+        }
+      }
+    },
+    {
+      "title": "Recent runs",
+      "subtitle": "latest recorded runs across jobs \u2014 click to read a run",
+      "icon": "history",
+      "type": "list",
+      "source": "jobs",
+      "path": "derived.runs_rows",
+      "wide": true,
+      "limit": 20,
+      "item": {
+        "title": "title",
+        "subtitle": "subtitle",
+        "detail": {
+          "source": "result",
+          "params": {
+            "job": "job",
+            "run": "run"
+          },
+          "render": "markdown"
+        }
+      }
+    }
+  ]
+}
