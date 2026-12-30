@@ -1,0 +1,353 @@
+"""Boards — generic dashboard boards for Hermes.
+
+A board is a JSON file in `<hermes home>/boards/<id>.json` (also read from the
+default home's boards/ when this is a named profile). The plugin renders every
+board it finds: stats on top, then sections of probes / lists / tables /
+markdown / links, all fed by declarative named sources resolved here.
+
+Board file shape (all fields optional unless noted):
+
+{
+  "id": "sites",                 # defaults to the file name
+  "title": "Sites",
+  "description": "uptime and links",
+  "icon": "globe",               # a codicon name for the rail row
+  "order": 40,
+  "refreshSeconds": 60,
+  "sources": {
+    "sites":  {"type": "probe", "items": [{"name": "Site", "url": "https://example.com"}]},
+    "stats":  {"type": "http_json", "url": "https://api.example.com/stats",
+               "headers": {"Authorization": "Bearer ${MY_TOKEN}"}},
+    "notes":  {"type": "file", "glob": "~/.hermes/notes/*.md"},
+    "text":   {"type": "http_text", "url": "https://example.com/status"},
+    "cmd":    {"type": "command", "command": "uptime", "timeout": 10}
+  },
+  "stats": [
+    {"label": "Open issues", "source": "stats", "path": "open_issues",
+     "hint": "on the tracker"},
+    {"label": "Up", "source": "sites", "path": "0.ok", "hintSource": "sites", "hintPath": "0.status"}
+  ],
+  "sections": [
+    {"title": "Probes", "type": "probes", "source": "sites"},
+    {"title": "Issues", "type": "list", "source": "data", "path": "issues",
+     "item": {"title": "title", "subtitle": ["number", "state"], "meta": "updated",
+              "url": "url", "badge": "status"}},
+    {"title": "Fleet", "type": "table", "source": "data", "path": "vms",
+     "columns": [{"key": "name", "label": "VM"}, {"key": "state", "label": "State"}]},
+    {"title": "Notes", "type": "markdown", "source": "notes", "path": "text", "maxHeight": 320},
+    {"title": "Links", "type": "links", "items": [{"label": "Gitea", "url": "https://..."}]}
+  ]
+}
+
+Source types: probe, http_json, http_text, file, command. Strings in source
+config accept `${ENV_VAR}` expansion (missing variable -> empty string).
+
+Routes (mounted at /api/plugins/boards/):
+  GET  /boards          list of board summaries
+  GET  /run?board=<id>  board definition + every named source resolved (cached refreshSeconds)
+  POST /refresh         drop the cache
+"""
+
+from __future__ import annotations
+
+import concurrent.futures
+import glob
+import json
+import os
+import re
+import subprocess
+import threading
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+from fastapi import APIRouter
+
+router = APIRouter()
+
+UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
+DEFAULT_TTL = 60.0
+DEFAULT_TIMEOUT = 15
+TEXT_LIMIT = 40000
+BOARD_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+
+_cache_lock = threading.Lock()
+_cache: dict[str, tuple[float, dict]] = {}  # key "<board>/<source>" -> (ts, result)
+_boards_lock = threading.Lock()
+
+
+def _hermes_home() -> Path:
+    env = os.environ.get("HERMES_HOME")
+    return Path(env) if env else Path.home() / ".hermes"
+
+
+def _board_dirs() -> list[Path]:
+    dirs = [_hermes_home() / "boards"]
+    default_boards = Path.home() / ".hermes" / "boards"
+    if default_boards not in dirs:
+        dirs.append(default_boards)
+    return dirs
+
+
+def _strip_comments(text: str) -> str:
+    """Allow // and /* */ comments in board files (JSON doesn't, humans do)."""
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    text = re.sub(r"(^|\s)//[^\n]*", r"\1", text)
+    return text
+
+
+def _load_board_file(path: Path) -> dict | None:
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    try:
+        data = json.loads(raw)
+    except Exception:
+        try:
+            data = json.loads(_strip_comments(raw))
+        except Exception:
+            return None
+    if not isinstance(data, dict):
+        return None
+    bid = str(data.get("id") or path.stem).strip()
+    if not BOARD_ID_RE.match(bid):
+        return None
+    data["id"] = bid
+    if not data.get("title"):
+        data["title"] = bid.replace("-", " ").replace("_", " ").title()
+    data.setdefault("icon", "dashboard")
+    data.setdefault("order", 100)
+    data.setdefault("sources", {})
+    data.setdefault("sections", [])
+    data.setdefault("stats", [])
+    if "refreshSeconds" in data:
+        try:
+            data["refreshSeconds"] = max(5, int(data["refreshSeconds"]))
+        except Exception:
+            data["refreshSeconds"] = 60
+    else:
+        data["refreshSeconds"] = 60
+    return data
+
+
+def _all_boards() -> dict[str, dict]:
+    """id -> board (a board in the home boards/ dir wins over the default-home copy)."""
+    found: dict[str, dict] = {}
+    with _boards_lock:
+        for directory in reversed(_board_dirs()):  # later dirs win
+            if not directory.is_dir():
+                continue
+            for path in sorted(directory.glob("*.json")):
+                board = _load_board_file(path)
+                if board:
+                    found[board["id"]] = board
+    return found
+
+
+def _summary(board: dict) -> dict:
+    return {
+        "id": board["id"],
+        "title": board.get("title") or board["id"],
+        "description": board.get("description") or "",
+        "icon": board.get("icon") or "dashboard",
+        "order": board.get("order", 100),
+        "refreshSeconds": board.get("refreshSeconds", 60),
+    }
+
+
+def _expand_env(value):
+    if isinstance(value, str):
+        return re.sub(
+            r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}",
+            lambda m: os.environ.get(m.group(1), m.group(2) or ""),
+            value,
+        )
+    if isinstance(value, dict):
+        return {k: _expand_env(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_expand_env(v) for v in value]
+    return value
+
+
+def _resolve_path(data, path: str | None):
+    if path in (None, "", "."):
+        return data
+    cur = data
+    for part in str(path).split("."):
+        if isinstance(cur, list):
+            try:
+                cur = cur[int(part)]
+            except Exception:
+                return None
+        elif isinstance(cur, dict):
+            cur = cur.get(part)
+        else:
+            return None
+        if cur is None:
+            return None
+    return cur
+
+
+def _http(url: str, headers: dict | None = None, method: str = "GET", timeout: float = DEFAULT_TIMEOUT, body: bytes | None = None):
+    started = time.time()
+    h = {"User-Agent": UA, "Accept": "application/json, text/plain;q=0.9, */*;q=0.8"}
+    if headers:
+        h.update({str(k): str(v) for k, v in headers.items()})
+    req = urllib.request.Request(url, data=body, headers=h, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.status, resp.read(200_000), (time.time() - started) * 1000
+    except urllib.error.HTTPError as exc:
+        try:
+            data = exc.read(20_000)
+        except Exception:
+            data = b""
+        return exc.code, data, (time.time() - started) * 1000
+
+
+def _probe_one(item: dict) -> dict:
+    name = str(item.get("name") or item.get("url") or "probe")
+    url = _expand_env(str(item.get("url") or ""))
+    if not url:
+        return {"name": name, "url": "", "ok": False, "status": 0, "ms": 0, "error": "no url"}
+    try:
+        timeout = float(item.get("timeout") or DEFAULT_TIMEOUT)
+        status, _body, ms = _http(url, _expand_env(item.get("headers") or {}), "GET", timeout)
+        return {"name": name, "url": url, "ok": status < 400, "status": status, "ms": int(ms)}
+    except Exception as exc:
+        return {"name": name, "url": url, "ok": False, "status": 0, "ms": 0, "error": f"{type(exc).__name__}: {exc}"}
+
+
+def _resolve_source(cfg: dict) -> dict:
+    """Resolve one named source -> {ok, ms, data | error}."""
+    started = time.time()
+    if not isinstance(cfg, dict):
+        return {"ok": False, "ms": 0, "error": "source config must be an object"}
+    if cfg.get("enabled") is False:
+        return {"ok": False, "ms": 0, "error": "disabled"}
+    stype = str(cfg.get("type") or "").lower()
+    timeout = float(cfg.get("timeout") or DEFAULT_TIMEOUT)
+    try:
+        if stype == "probe":
+            items = cfg.get("items")
+            if isinstance(items, list) and items:
+                data = [_probe_one(dict(it)) for it in items if isinstance(it, dict)]
+            else:
+                data = _probe_one(cfg)
+            return {"ok": True, "ms": int((time.time() - started) * 1000), "data": data}
+
+        if stype in ("http_json", "http_text"):
+            url = _expand_env(str(cfg.get("url") or ""))
+            method = str(cfg.get("method") or "GET").upper()
+            body = cfg.get("body")
+            payload = None
+            if body is not None:
+                payload = json.dumps(body).encode() if not isinstance(body, str) else body.encode()
+            status, raw, ms = _http(url, _expand_env(cfg.get("headers") or {}), method, timeout, payload)
+            text = raw.decode("utf-8", "replace")
+            if status >= 400:
+                return {"ok": False, "ms": int(ms), "error": f"HTTP {status}: {text[:200]}"}
+            if stype == "http_text":
+                return {"ok": True, "ms": int(ms), "data": {"text": text[:TEXT_LIMIT], "status": status}}
+            return {"ok": True, "ms": int(ms), "data": json.loads(text)}
+
+        if stype == "file":
+            pattern = _expand_env(str(cfg.get("glob") or cfg.get("path") or ""))
+            if not pattern:
+                return {"ok": False, "ms": 0, "error": "no path/glob"}
+            pattern = os.path.expanduser(pattern)
+            matches = sorted(glob.glob(pattern), key=lambda p: os.path.getmtime(p), reverse=True)
+            if not matches:
+                return {"ok": False, "ms": 0, "error": f"no file matches {pattern}"}
+            path = matches[0]
+            text = Path(path).read_text(encoding="utf-8", errors="replace")
+            ms = int((time.time() - started) * 1000)
+            mode = str(cfg.get("mode") or "").lower()
+            if mode == "json" or path.endswith(".json"):
+                try:
+                    return {"ok": True, "ms": ms, "data": {"path": path, "text": text[:TEXT_LIMIT], "json": json.loads(text)}}
+                except Exception:
+                    pass
+            return {"ok": True, "ms": ms, "data": {"path": path, "text": text[:TEXT_LIMIT]}}
+
+        if stype == "command":
+            command = _expand_env(str(cfg.get("command") or ""))
+            if not command:
+                return {"ok": False, "ms": 0, "error": "no command"}
+            proc = subprocess.run(
+                command,
+                shell=True,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                cwd=os.path.expanduser(str(_expand_env(cfg.get("cwd") or ""))) or None,
+            )
+            out = (proc.stdout or "") + (("\n" + proc.stderr) if proc.stderr else "")
+            ms = int((time.time() - started) * 1000)
+            result = {"ok": proc.returncode == 0, "ms": ms, "data": {"text": out[:TEXT_LIMIT], "exit": proc.returncode}}
+            if proc.returncode != 0:
+                result["error"] = f"exit {proc.returncode}: {out.strip()[:200]}"
+                result["data"] = {"text": out[:TEXT_LIMIT], "exit": proc.returncode}
+            return result
+
+        return {"ok": False, "ms": 0, "error": f"unknown source type: {stype or '?'}"}
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "ms": int((time.time() - started) * 1000), "error": f"timed out after {timeout}s"}
+    except Exception as exc:
+        return {"ok": False, "ms": int((time.time() - started) * 1000), "error": f"{type(exc).__name__}: {exc}"}
+
+
+@router.get("/boards")
+async def boards():
+    allb = _all_boards()
+    items = sorted((_summary(b) for b in allb.values()), key=lambda b: (b.get("order", 100), b.get("title", "")))
+    return {"ok": True, "boards": items, "dirs": [str(d) for d in _board_dirs()]}
+
+
+@router.get("/run")
+async def run(board: str, force: int = 0):
+    allb = _all_boards()
+    b = allb.get(board)
+    if not b:
+        return {"ok": False, "error": f"board '{board}' not found", "boards": [_summary(x) for x in allb.values()]}
+    ttl = float(b.get("refreshSeconds") or DEFAULT_TTL)
+    now = time.time()
+    sources: dict[str, dict] = {}
+    cfg_sources = b.get("sources") or {}
+    pending: list[tuple[str, dict]] = []
+    with _cache_lock:
+        for name, cfg in cfg_sources.items():
+            key = f"{board}/{name}"
+            cached = _cache.get(key)
+            if not force and cached and now - cached[0] < ttl:
+                sources[name] = cached[1]
+            else:
+                pending.append((name, cfg))
+    if pending:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(pending))) as pool:
+            futs = {pool.submit(_resolve_source, cfg): name for name, cfg in pending}
+            for fut in concurrent.futures.as_completed(futs):
+                name = futs[fut]
+                try:
+                    res = fut.result()
+                except Exception as exc:
+                    res = {"ok": False, "ms": 0, "error": f"{type(exc).__name__}: {exc}"}
+                sources[name] = res
+                with _cache_lock:
+                    _cache[f"{board}/{name}"] = (time.time(), res)
+    return {
+        "ok": True,
+        "board": b,
+        "sources": sources,
+        "generatedAt": time.time(),
+        "cacheTtlSeconds": int(ttl),
+    }
+
+
+@router.post("/refresh")
+async def refresh():
+    with _cache_lock:
+        _cache.clear()
+    return {"ok": True}

@@ -1,0 +1,161 @@
+# Hermes Boards
+
+Generic dashboard **boards** for Hermes. One plugin renders any number of boards;
+each board is a JSON file — no code. Every board gets a rail row, a page in Hermes
+Desktop and the Webapp, and a ⌘K command. There is also a `Boards` index page.
+
+## What a board is
+
+Drop `<id>.json` into `<hermes home>/boards/` (default `~/.hermes/boards/`; on a
+named profile its own `boards/` wins and the default home's boards are read too).
+The plugin discovers boards on load:
+
+- `Boards` rail row → `/boards` lists every board as a card (and shows the folders).
+- Each board → its own rail row at `/boards/<id>` with its title and codicon.
+- ⌘K: "Open Boards" / "Open board: <title>".
+
+New to an instance? Add files, then ⌘K → **Reload desktop plugins** (or restart
+the gateway for the backend to see new files it caches — boards are re-read on
+every `/boards` and `/run` call, so only the nav rows need the reload).
+
+## Install
+
+```bash
+hermes plugins install https://gitea.gaialab.space/gaialab/hermes-boards --enable --yes-deps
+```
+
+The Webapp serves the page from the gateway host's
+`~/.hermes/desktop-plugins/boards/plugin.js`; a Desktop app reads its own machine's
+`~/.hermes/desktop-plugins/boards/plugin.js` — copy `desktop/plugin.js` there
+(or reconcile). See `hermes-agent` skill for the full install/remount notes.
+
+## Board JSON
+
+Top-level fields:
+
+| field | meaning |
+| --- | --- |
+| `id` | board id (defaults to the file name) — used in the route `/boards/<id>` |
+| `title`, `description` | header text |
+| `icon` | a codicon name for the rail row (default `dashboard`) |
+| `order` | rail ordering number (default 100) |
+| `refreshSeconds` | poll interval / cache TTL (min 5, default 60) |
+| `sources` | named data sources (see below) |
+| `stats` | cards across the top: `{label, source?, path?, value?, hint?, hintSource?, hintPath?}` |
+| `sections` | cards below: `{title, type, source, …}` |
+
+### Sources
+
+Every source is resolved by the plugin backend and cached for `refreshSeconds`.
+Strings may use `${ENV_VAR}` (missing variable → empty string), `~` expands.
+
+| `type` | config | data |
+| --- | --- | --- |
+| `probe` | `{url, name?, headers?}` or `{items: [{name, url, headers?} …]}` | `{ok, status, ms, url, name}` (or an array for `items`) |
+| `http_json` | `{url, headers?, method?, body?, timeout?}` | the parsed JSON (2xx only; HTTP errors become `ok:false`) |
+| `http_text` | `{url, headers?, timeout?}` | `{text, status}` |
+| `file` | `{path}` or `{glob}`, optional `mode: "json"` | `{path, text}`; with JSON files also `json` |
+| `command` | `{command, cwd?, timeout?}` | `{text, exit}` (non-zero → `ok:false` + `error`) |
+
+Example `sources`:
+
+```json
+{
+  "sites":  {"type": "probe", "items": [
+      {"name": "Site", "url": "https://portavia.app"},
+      {"name": "App",  "url": "https://my.portavia.app"}]},
+  "api":    {"type": "http_json", "url": "https://api.example.com/stats",
+             "headers": {"Authorization": "Bearer ${API_TOKEN}"}},
+  "report": {"type": "file", "glob": "~/.hermes/profiles/portavia/workspace/reports/*.md"},
+  "disk":   {"type": "command", "command": "df -h / | tail -1", "timeout": 5}
+}
+```
+
+### Stats
+
+```json
+"stats": [
+  {"label": "Up", "source": "sites", "path": "0.ok",
+   "hintSource": "sites", "hintPath": "0.status"},
+  {"label": "Open issues", "source": "api", "path": "open_issues", "hint": "on the tracker"},
+  {"label": "Static", "value": "v1.2"}
+]
+```
+
+`path` is a dot path into the source data (`a.b.0.c`).
+
+### Sections
+
+```json
+{"title": "Sites", "type": "probes", "source": "sites"}
+
+{"title": "Issues", "type": "list", "source": "api", "path": "issues", "limit": 12,
+ "item": {"title": "title", "subtitle": ["number", "state"], "meta": "updated_at",
+          "badge": "status", "url": "url"}}
+
+{"title": "VMs", "type": "table", "source": "api", "path": "vms", "wide": true,
+ "columns": [{"key": "name", "label": "VM"}, {"key": "state", "label": "State"}]}
+
+{"title": "Latest report", "type": "markdown", "source": "report",
+ "path": "text", "maxHeight": 320, "maxChars": 12000}
+
+{"title": "Links", "type": "links", "items": [
+  {"label": "Gitea", "url": "https://gitea.gaialab.space"}]}
+```
+
+- `probes` renders a status strip (needs a `probe` source or array of probe objects).
+- `list` renders rows from an array; `item` maps field paths; `url` makes rows clickable
+  (opens externally); `badge` shows a small tag.
+- `table` renders columns from `columns[].key` paths.
+- `markdown` shows plain text (from `source`+`path`, or inline `text`) pre-wrapped.
+- `links` uses inline `items` or an array source.
+- `wide: true` spans the full grid width.
+
+Any source failure shows `ok:false` with its error inside that card instead of
+breaking the board.
+
+## Example board
+
+`boards/sites.json`:
+
+```json
+{
+  "id": "sites",
+  "title": "Sites",
+  "description": "uptime of the public front doors",
+  "icon": "globe",
+  "refreshSeconds": 60,
+  "sources": {
+    "sites": {"type": "probe", "items": [
+      {"name": "Portavia", "url": "https://portavia.app"},
+      {"name": "My Portavia", "url": "https://my.portavia.app"},
+      {"name": "Hermes", "url": "https://hermes.gaialab.space"},
+      {"name": "Gitea", "url": "https://gitea.gaialab.space"}
+    ]}
+  },
+  "stats": [
+    {"label": "Up", "source": "sites", "path": "0.ok", "hintSource": "sites", "hintPath": "0.status"}
+  ],
+  "sections": [
+    {"title": "Front doors", "type": "probes", "source": "sites", "wide": true},
+    {"title": "Links", "type": "links", "items": [
+      {"label": "Portavia site", "url": "https://portavia.app"},
+      {"label": "Gitea", "url": "https://gitea.gaialab.space"}
+    ]}
+  ]
+}
+```
+
+## Creating a board with Hermes
+
+Ask the agent: *"create a board for the homelab with a probe on each app and a table of VMs"*.
+It writes `~/.hermes/boards/<id>.json`; the `Boards` page and the board's own rail
+row appear (reload desktop plugins for the row).
+
+## Backend routes
+
+| route | purpose |
+| --- | --- |
+| `GET /api/plugins/boards/boards` | board summaries + boards folders |
+| `GET /api/plugins/boards/run?board=<id>[&force=1]` | board definition + all sources resolved |
+| `POST /api/plugins/boards/refresh` | clear the source cache |

@@ -1,0 +1,610 @@
+/**
+ * Boards — generic dashboard boards for Hermes.
+ *
+ * Board definitions live in `<hermes home>/boards/*.json` (read by the plugin's
+ * Python backend). This desktop/Webapp half renders any board:
+ *   - a "Boards" rail row (index of all boards, with tabs) at /boards
+ *   - one rail row per board at /boards/<id> (registered from GET /boards)
+ *   - ⌘K → "Open Boards"
+ *
+ * Each board = stats cards + sections (probes | list | table | markdown | links)
+ * fed by named sources (probe, http_json, http_text, file, command).
+ */
+
+import {
+  Badge,
+  Button,
+  Codicon,
+  PALETTE_AREA,
+  ROUTES_AREA,
+  SIDEBAR_NAV_AREA,
+  Skeleton,
+  StatusDot,
+  Tip,
+  haptic,
+  host,
+  useQuery
+} from '@hermes/plugin-sdk'
+import { useState } from 'react'
+import { jsx, jsxs } from 'react/jsx-runtime'
+
+const ID = 'boards'
+
+const C = {
+  primary: 'var(--ui-text-primary, var(--foreground))',
+  secondary: 'var(--ui-text-secondary, var(--muted-foreground))',
+  tertiary: 'var(--ui-text-tertiary, var(--muted-foreground))',
+  stroke: 'var(--ui-stroke-secondary, var(--border))',
+  accent: 'var(--ui-accent, var(--accent))',
+  warn: 'var(--ds-warning, #b7791f)',
+  danger: 'var(--destructive, #d9534f)',
+  softBg: 'color-mix(in srgb, var(--foreground, currentColor) 4%, transparent)',
+  hoverBg: 'color-mix(in srgb, var(--foreground, currentColor) 7%, transparent)'
+}
+
+const cardStyle = {
+  border: `1px solid ${C.stroke}`,
+  borderRadius: 10,
+  background: C.softBg,
+  padding: '14px 16px'
+}
+
+function fmtAge(sec) {
+  const s = Math.max(0, Number(sec) || 0)
+  if (s < 60) return 'just now'
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`
+  return `${Math.floor(s / 3600)}h ago`
+}
+
+function pick(data, path) {
+  if (path === undefined || path === null || path === '' || path === '.') return data
+  let cur = data
+  for (const part of String(path).split('.')) {
+    if (cur === null || cur === undefined) return undefined
+    if (Array.isArray(cur)) cur = cur[Number(part)]
+    else if (typeof cur === 'object') cur = cur[part]
+    else return undefined
+  }
+  return cur
+}
+
+function display(value) {
+  if (value === undefined || value === null || value === '') return '—'
+  if (typeof value === 'boolean') return value ? 'yes' : 'no'
+  if (typeof value === 'number') return Number.isInteger(value) ? value.toLocaleString() : String(Math.round(value * 100) / 100)
+  if (typeof value === 'object') return JSON.stringify(value)
+  return String(value)
+}
+
+function Stat({ label, value, hint }) {
+  return jsxs('div', {
+    style: { ...cardStyle, flex: '1 1 160px', minWidth: 160 },
+    children: [
+      jsx('div', { style: { fontSize: 11, color: C.tertiary, textTransform: 'uppercase', letterSpacing: '0.05em' }, children: label }),
+      jsx('div', { style: { fontSize: 22, fontWeight: 600, color: C.primary, lineHeight: 1.25, marginTop: 2 }, children: value }),
+      hint ? jsx('div', { style: { fontSize: 11, color: C.tertiary, marginTop: 2 }, children: hint }) : null
+    ]
+  })
+}
+
+function Card({ title, right, children }) {
+  return jsxs('div', {
+    style: { ...cardStyle, display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 },
+    children: [
+      jsxs('div', {
+        style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+        children: [
+          jsx('div', { style: { fontSize: 12, fontWeight: 600, color: C.secondary, textTransform: 'uppercase', letterSpacing: '0.05em' }, children: title }),
+          right || null
+        ]
+      }),
+      children
+    ]
+  })
+}
+
+function HoverRow({ onActivate, children, style }) {
+  const [hover, setHover] = useState(false)
+  return jsxs('div', {
+    role: onActivate ? 'button' : undefined,
+    tabIndex: onActivate ? 0 : undefined,
+    onClick: onActivate || undefined,
+    onKeyDown: onActivate
+      ? e => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault()
+            onActivate()
+          }
+        }
+      : undefined,
+    onMouseEnter: () => setHover(true),
+    onMouseLeave: () => setHover(false),
+    style: {
+      display: 'flex',
+      alignItems: 'baseline',
+      gap: 8,
+      fontSize: 12,
+      lineHeight: 1.45,
+      borderRadius: 6,
+      padding: '4px 6px',
+      margin: '-2px -6px',
+      cursor: onActivate ? 'pointer' : undefined,
+      background: hover && onActivate ? C.hoverBg : 'transparent',
+      ...(style || {})
+    },
+    children: typeof children === 'function' ? children(hover) : children
+  })
+}
+
+function sourceError(src) {
+  return src && src.ok === false ? src.error || 'source failed' : ''
+}
+
+function Probes({ src }) {
+  if (!src) return jsx('div', { style: { fontSize: 12, color: C.tertiary }, children: 'No source configured.' })
+  if (!src.ok) return jsx('div', { style: { fontSize: 12, color: C.danger }, children: src.error || 'source failed' })
+  const list = Array.isArray(src.data) ? src.data : [src.data]
+  return jsx('div', {
+    style: { display: 'flex', flexWrap: 'wrap', gap: 12, fontSize: 12 },
+    children: list.map((p, i) =>
+      jsxs(
+        'span',
+        {
+          style: { display: 'inline-flex', alignItems: 'center', gap: 5, color: C.secondary },
+          children: [
+            jsx(StatusDot, { key: 'd', tone: p.ok ? 'good' : 'bad' }),
+            jsx('span', {
+              children: p.ok
+                ? `${p.name || p.url} · HTTP ${p.status} in ${p.ms} ms`
+                : `${p.name || p.url} · ${p.error || `HTTP ${p.status || 'ERR'}`}`
+            })
+          ]
+        },
+        `probe-${i}`
+      )
+    )
+  })
+}
+
+function ListSection({ section, src, openExternal }) {
+  if (!src) return jsx('div', { style: { fontSize: 12, color: C.tertiary }, children: 'No source configured.' })
+  if (!src.ok) return jsx('div', { style: { fontSize: 12, color: C.danger, lineHeight: 1.45 }, children: src.error || 'source failed' })
+  const rows = pick(src.data, section.path)
+  if (!Array.isArray(rows)) {
+    return jsx('div', { style: { fontSize: 12, color: C.tertiary }, children: 'Source returned no list at the configured path.' })
+  }
+  if (rows.length === 0) return jsx('div', { style: { fontSize: 12, color: C.tertiary }, children: section.empty || 'Nothing to show.' })
+  const map = section.item || {}
+  const limit = Number(section.limit) || 20
+  const subParts = Array.isArray(map.subtitle) ? map.subtitle : map.subtitle ? [map.subtitle] : []
+  return jsx('div', {
+    style: { display: 'flex', flexDirection: 'column', gap: 6 },
+    children: rows.slice(0, limit).map((row, i) => {
+      const title = display(pick(row, map.title || 'title'))
+      const subtitle = subParts
+        .map(p => pick(row, p))
+        .filter(v => v !== undefined && v !== null && v !== '')
+        .map(display)
+        .join(' · ')
+      const meta = map.meta ? display(pick(row, map.meta)) : ''
+      const badge = map.badge ? pick(row, map.badge) : undefined
+      const url = map.url ? pick(row, map.url) : undefined
+      const open = typeof url === 'string' && /^https?:\/\//.test(url) ? () => openExternal(url) : undefined
+      return jsx(
+        HoverRow,
+        {
+          onActivate: open,
+          children: hover =>
+            jsxs('div', {
+              style: { display: 'flex', alignItems: 'baseline', gap: 8, flex: '1 1 auto', minWidth: 0 },
+              children: [
+                jsxs('div', { key: 't', style: { flex: '1 1 auto', minWidth: 0 }, children: [
+                  jsx('div', { key: 'ti', style: { color: hover ? C.accent : C.primary }, children: title }),
+                  subtitle || meta
+                    ? jsx('div', { key: 'su', style: { fontSize: 11, color: C.tertiary, marginTop: 2 }, children: [subtitle, meta].filter(Boolean).join(' · ') })
+                    : null
+                ] }),
+                badge !== undefined && badge !== null && badge !== ''
+                  ? jsx(Badge, { key: 'b', variant: 'outline', size: 'xs', children: display(badge) })
+                  : null,
+                open
+                  ? jsx(Codicon, { key: 'ic', name: 'link-external', size: 12, style: { color: hover ? C.accent : C.tertiary, flex: '0 0 auto', alignSelf: 'center' } })
+                  : null
+              ]
+            })
+        },
+        `row-${i}`
+      )
+    })
+  })
+}
+
+function TableSection({ section, src }) {
+  if (!src) return jsx('div', { style: { fontSize: 12, color: C.tertiary }, children: 'No source configured.' })
+  if (!src.ok) return jsx('div', { style: { fontSize: 12, color: C.danger }, children: src.error || 'source failed' })
+  const rows = pick(src.data, section.path)
+  const columns = section.columns || []
+  if (!Array.isArray(rows) || columns.length === 0) {
+    return jsx('div', { style: { fontSize: 12, color: C.tertiary }, children: 'Source returned no table rows.' })
+  }
+  const limit = Number(section.limit) || 25
+  const cell = { padding: '4px 8px 4px 0', textAlign: 'left', verticalAlign: 'top' }
+  return jsx('div', {
+    style: { overflowX: 'auto' },
+    children: jsxs('table', {
+      style: { borderCollapse: 'collapse', fontSize: 12, width: '100%' },
+      children: [
+        jsx('thead', {
+          key: 'h',
+          children: jsx('tr', {
+            children: columns.map((c, i) =>
+              jsx('th', { style: { ...cell, color: C.tertiary, fontWeight: 600, fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.04em' }, children: c.label || c.key }, `h-${i}`)
+            )
+          })
+        }),
+        jsx('tbody', {
+          key: 'b',
+          children: rows.slice(0, limit).map((row, ri) =>
+            jsx(
+              'tr',
+              {
+                style: { borderTop: `1px solid ${C.stroke}` },
+                children: columns.map((c, ci) =>
+                  jsx('td', { style: { ...cell, color: C.secondary }, children: display(pick(row, c.key)) }, `c-${ri}-${ci}`)
+                )
+              },
+              `r-${ri}`
+            )
+          )
+        })
+      ]
+    })
+  })
+}
+
+function MarkdownSection({ section, src }) {
+  if (!src) return jsx('div', { style: { fontSize: 12, color: C.tertiary }, children: 'No source configured.' })
+  if (!src.ok) return jsx('div', { style: { fontSize: 12, color: C.danger }, children: src.error || 'source failed' })
+  let text = section.text || ''
+  if (!text) {
+    const picked = pick(src.data, section.path)
+    if (typeof picked === 'string') text = picked
+    else if (picked && typeof picked.text === 'string') text = picked.text
+    else if (typeof src.data === 'string') text = src.data
+    else if (src.data && typeof src.data.text === 'string') text = src.data.text
+  }
+  const limit = Number(section.maxChars) || 12000
+  if (text.length > limit) text = `${text.slice(0, limit)}\n…`
+  return jsx('div', {
+    style: {
+      whiteSpace: 'pre-wrap',
+      fontSize: 12,
+      lineHeight: 1.5,
+      color: C.secondary,
+      overflowY: 'auto',
+      maxHeight: section.maxHeight ? Number(section.maxHeight) : undefined
+    },
+    children: text || '(empty)'
+  })
+}
+
+function LinksSection({ section, src, openExternal }) {
+  let items = section.items
+  if (!Array.isArray(items) && src && src.ok) {
+    const picked = pick(src.data, section.path)
+    if (Array.isArray(picked)) items = picked
+  }
+  if (!Array.isArray(items) || items.length === 0) {
+    const err = sourceError(src)
+    return jsx('div', { style: { fontSize: 12, color: err ? C.danger : C.tertiary }, children: err || 'No links.' })
+  }
+  return jsx('div', {
+    style: { display: 'flex', flexDirection: 'column', gap: 4 },
+    children: items.map((it, i) =>
+      jsx(HoverRow, {
+        onActivate: () => openExternal(it.url),
+        children: hover =>
+          jsxs('div', { style: { display: 'flex', alignItems: 'center', gap: 6, flex: '1 1 auto', minWidth: 0 }, children: [
+            jsx('span', { style: { color: hover ? C.accent : C.primary, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }, children: it.label || it.url }),
+            jsx(Codicon, { name: 'link-external', size: 12, style: { color: hover ? C.accent : C.tertiary, flex: '0 0 auto' } })
+          ] })
+      }, `lnk-${i}`)
+    )
+  })
+}
+
+function SectionBody({ section, src, openExternal }) {
+  const type = String(section.type || 'markdown').toLowerCase()
+  if (type === 'probes') return jsx(Probes, { src })
+  if (type === 'list') return jsx(ListSection, { section, src, openExternal })
+  if (type === 'table') return jsx(TableSection, { section, src })
+  if (type === 'links') return jsx(LinksSection, { section, src, openExternal })
+  return jsx(MarkdownSection, { section, src })
+}
+
+function BoardPage({ rest, openExternal, boardId }) {
+  const query = useQuery({
+    queryKey: ['boards', 'run', boardId],
+    queryFn: () => rest(`/run?board=${encodeURIComponent(boardId)}`),
+    refetchInterval: q => {
+      const sec = q?.state?.data?.board?.refreshSeconds
+      return (Number(sec) || 60) * 1000
+    },
+    staleTime: 20000,
+    retry: 1
+  })
+
+  const data = query.data
+  const loading = query.isLoading && !data
+  const ok = Boolean(data && data.ok)
+  const board = (data && data.board) || {}
+  const sources = (data && data.sources) || {}
+  const stats = board.stats || []
+  const sections = board.sections || []
+  const refresh = () => {
+    haptic('tap')
+    query.refetch()
+  }
+
+  const header = jsxs('div', {
+    style: { display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 16 },
+    children: [
+      jsx('div', {
+        style: {
+          width: 36,
+          height: 36,
+          borderRadius: 9,
+          display: 'grid',
+          placeItems: 'center',
+          background: C.softBg,
+          border: `1px solid ${C.stroke}`,
+          color: C.accent
+        },
+        children: jsx(Codicon, { name: board.icon || 'dashboard', size: 19 })
+      }),
+      jsxs('div', {
+        style: { flex: '1 1 220px', minWidth: 200 },
+        children: [
+          jsx('div', { style: { fontSize: 18, fontWeight: 600, color: C.primary, lineHeight: 1.2 }, children: board.title || boardId }),
+          jsx('div', {
+            style: { fontSize: 12, color: C.tertiary, marginTop: 2 },
+            children: ok
+              ? `${board.description ? `${board.description} · ` : ''}updated ${fmtAge((Date.now() - (data.generatedAt || 0) * 1000) / 1000)}`
+              : board.description || `Board: ${boardId}`
+          })
+        ]
+      }),
+      jsxs('div', {
+        style: { display: 'flex', alignItems: 'center', gap: 8 },
+        children: [
+          jsxs('div', {
+            style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: C.secondary },
+            children: [
+              jsx(StatusDot, { key: 'd', tone: ok ? 'good' : loading ? 'muted' : 'warn' }),
+              ok ? 'live' : loading ? 'loading…' : 'error'
+            ]
+          }),
+          jsx(Button, {
+            variant: 'secondary',
+            size: 'xs',
+            type: 'button',
+            onClick: refresh,
+            disabled: query.isFetching,
+            children: jsxs('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 4 }, children: [
+              jsx(Codicon, { key: 'ic', name: 'refresh', size: 12, spinning: query.isFetching }),
+              query.isFetching ? 'Refreshing' : 'Refresh'
+            ] })
+          })
+        ]
+      })
+    ]
+  })
+
+  if (loading) {
+    return jsxs('div', { style: { height: '100%', overflowY: 'auto', padding: '20px 24px 32px' }, children: [
+      header,
+      jsxs('div', { style: { display: 'flex', gap: 12, flexWrap: 'wrap', marginBottom: 14 }, children: [
+        jsx(Skeleton, { style: { flex: '1 1 160px', height: 84, borderRadius: 10 } }),
+        jsx(Skeleton, { style: { flex: '1 1 160px', height: 84, borderRadius: 10 } }),
+        jsx(Skeleton, { style: { flex: '1 1 160px', height: 84, borderRadius: 10 } })
+      ] }),
+      jsxs('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(360px, 1fr))', gap: 14 }, children: [
+        jsx(Skeleton, { style: { height: 220, borderRadius: 10 } }),
+        jsx(Skeleton, { style: { height: 220, borderRadius: 10 } })
+      ] })
+    ] })
+  }
+
+  return jsxs('div', { style: { height: '100%', overflowY: 'auto', padding: '20px 24px 32px' }, children: [
+    header,
+    !ok
+      ? jsxs('div', {
+          style: { ...cardStyle, borderColor: 'color-mix(in srgb, var(--destructive, #d9534f) 45%, transparent)', display: 'flex', alignItems: 'center', gap: 10, marginBottom: 14 },
+          children: [
+            jsx(Codicon, { key: 'ic', name: 'warning', size: 16, style: { color: C.danger } }),
+            jsxs('div', { key: 'm', style: { flex: '1 1 auto', fontSize: 13, color: C.primary }, children: [
+              jsx('div', { style: { fontWeight: 600 }, children: 'Could not load this board' }),
+              jsx('div', { style: { fontSize: 12, color: C.secondary }, children: (data && data.error) || (query.error && query.error.message) || 'Unknown error' })
+            ] }),
+            jsx(Button, { key: 'r', variant: 'secondary', size: 'xs', type: 'button', onClick: refresh, children: 'Retry' })
+          ]
+        })
+      : null,
+    ok && stats.length > 0
+      ? jsx('div', {
+          style: { display: 'flex', gap: 12, flexWrap: 'wrap', marginBottom: 16 },
+          children: stats.map((s, i) => {
+            const src = s.source ? sources[s.source] : null
+            const value = s.value !== undefined ? s.value : src && src.ok ? pick(src.data, s.path) : undefined
+            let hint = s.hint || ''
+            if (!hint && s.hintSource && sources[s.hintSource]) {
+              const hs = sources[s.hintSource]
+              hint = hs.ok ? display(pick(hs.data, s.hintPath)) : hs.error || ''
+            }
+            if (!hint && src && src.ok === false) hint = src.error || ''
+            return jsx(Stat, { label: s.label || `stat ${i + 1}`, value: display(value), hint }, `stat-${i}`)
+          })
+        })
+      : null,
+    ok && sections.length > 0
+      ? jsx('div', {
+          style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(380px, 1fr))', gap: 14 },
+          children: sections.map((section, i) => {
+            const src = section.source ? sources[section.source] : null
+            const wide = section.wide === true || String(section.type || '').toLowerCase() === 'table'
+            return jsx(
+              'div',
+              { style: wide ? { gridColumn: '1 / -1' } : undefined, children: jsx(Card, {
+                title: section.title || section.source || `Section ${i + 1}`,
+                right: section.source && sources[section.source] ? jsx(Badge, { size: 'xs', variant: 'outline', children: `${sources[section.source].ms || 0} ms` }) : null,
+                children: jsx(SectionBody, { section, src, openExternal })
+              }) },
+              `sec-${i}`
+            )
+          })
+        })
+      : ok
+        ? jsx('div', { style: { ...cardStyle, fontSize: 13, color: C.secondary }, children: 'This board has no sections yet — add some to its JSON file.' })
+        : null,
+    jsx('div', {
+      style: { marginTop: 16, fontSize: 11, color: C.tertiary },
+      children: `Board definition: <hermes home>/boards/${boardId}.json · refreshes every ${board.refreshSeconds || 60} s while open`
+    })
+  ] })
+}
+
+function BoardsIndexPage({ rest, openExternal }) {
+  const query = useQuery({
+    queryKey: ['boards', 'list'],
+    queryFn: () => rest('/boards'),
+    staleTime: 30000
+  })
+  const list = (query.data && query.data.boards) || []
+  const dirs = (query.data && query.data.dirs) || []
+  const loading = query.isLoading && !query.data
+
+  const header = jsxs('div', { style: { display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 16 }, children: [
+    jsx('div', {
+      style: { width: 36, height: 36, borderRadius: 9, display: 'grid', placeItems: 'center', background: C.softBg, border: `1px solid ${C.stroke}`, color: C.accent },
+      children: jsx(Codicon, { name: 'dashboard', size: 19 })
+    }),
+    jsxs('div', { style: { flex: '1 1 220px', minWidth: 200 }, children: [
+      jsx('div', { style: { fontSize: 18, fontWeight: 600, color: C.primary }, children: 'Boards' }),
+      jsx('div', { style: { fontSize: 12, color: C.tertiary, marginTop: 2 }, children: 'Dashboards defined as JSON files in the boards folder' })
+    ] })
+  ] })
+
+  if (loading) {
+    return jsxs('div', { style: { height: '100%', overflowY: 'auto', padding: '20px 24px 32px' }, children: [
+      header,
+      jsxs('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 14 }, children: [
+        jsx(Skeleton, { style: { height: 96, borderRadius: 10 } }),
+        jsx(Skeleton, { style: { height: 96, borderRadius: 10 } })
+      ] })
+    ] })
+  }
+
+  return jsxs('div', { style: { height: '100%', overflowY: 'auto', padding: '20px 24px 32px' }, children: [
+    header,
+    list.length === 0
+      ? jsxs('div', { style: { ...cardStyle, fontSize: 13, color: C.secondary, display: 'flex', flexDirection: 'column', gap: 6 }, children: [
+          jsx('div', { style: { fontWeight: 600, color: C.primary }, children: 'No boards yet' }),
+          jsx('div', { children: 'Add a JSON file to one of these folders and it shows up here:' }),
+          dirs.length
+            ? dirs.map((d, i) => jsx('code', { key: d, style: { fontSize: 12, color: C.accent }, children: d }))
+            : null
+        ] })
+      : jsx('div', {
+          style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 14 },
+          children: list.map(b => jsx(HoverRow, {
+            onActivate: () => host.navigate(`/boards/${b.id}`),
+            style: { ...cardStyle, flexDirection: 'column', alignItems: 'flex-start', gap: 6, padding: '14px 16px' },
+            children: hover => jsxs('div', { style: { display: 'flex', alignItems: 'flex-start', gap: 10, width: '100%' }, children: [
+              jsx('div', { style: { width: 30, height: 30, borderRadius: 8, display: 'grid', placeItems: 'center', background: C.softBg, border: `1px solid ${C.stroke}`, color: hover ? C.accent : C.secondary }, children: jsx(Codicon, { name: b.icon || 'dashboard', size: 16 }) }),
+              jsxs('div', { style: { flex: '1 1 auto', minWidth: 0 }, children: [
+                jsx('div', { style: { fontSize: 13, fontWeight: 600, color: hover ? C.accent : C.primary }, children: b.title }),
+                jsx('div', { style: { fontSize: 11, color: C.tertiary, marginTop: 2 }, children: b.description || b.id })
+              ] })
+            ] })
+          }, `board-${b.id}`))
+        }),
+    jsx('div', { style: { marginTop: 16, fontSize: 11, color: C.tertiary }, children: 'Create a board by writing <hermes home>/boards/<id>.json — see the plugin README for the schema.' })
+  ] })
+}
+
+export default {
+  id: ID,
+  name: 'Boards',
+  register(ctx) {
+    const rest = (path, opts) => ctx.rest(path, opts)
+    const openExternal = url => {
+      try {
+        if (ctx.os && typeof ctx.os.openExternal === 'function') return ctx.os.openExternal(url)
+      } catch (err) {}
+      try {
+        window.open(url, '_blank', 'noopener,noreferrer')
+      } catch (err) {}
+      return undefined
+    }
+
+    ctx.registerMany([
+      {
+        id: 'index-page',
+        area: ROUTES_AREA,
+        data: { path: '/boards' },
+        render: () => jsx(BoardsIndexPage, { rest, openExternal })
+      },
+      {
+        id: 'index-nav',
+        area: SIDEBAR_NAV_AREA,
+        data: { path: '/boards', label: 'Boards', codicon: 'dashboard' }
+      },
+      {
+        id: 'cmd-boards',
+        area: PALETTE_AREA,
+        data: {
+          id: 'boards.open',
+          label: 'Open Boards',
+          keywords: ['boards', 'dashboard', 'dashboards'],
+          run: () => host.navigate('/boards')
+        }
+      }
+    ])
+
+    // One rail row + route per board, discovered from GET /boards. Late
+    // registrations are fine (the app's contribution store is reactive); a
+    // failure here still leaves the /boards index working.
+    rest('/boards')
+      .then(res => {
+        const boards = (res && res.boards) || []
+        for (const b of boards) {
+          if (!b || !b.id) continue
+          try {
+            ctx.register({
+              id: `board-nav-${b.id}`,
+              area: SIDEBAR_NAV_AREA,
+              order: 210,
+              data: { path: `/boards/${b.id}`, label: b.title || b.id, codicon: b.icon || 'dashboard' }
+            })
+            ctx.register({
+              id: `board-page-${b.id}`,
+              area: ROUTES_AREA,
+              data: { path: `/boards/${b.id}` },
+              render: () => jsx(BoardPage, { rest, openExternal, boardId: b.id })
+            })
+            ctx.register({
+              id: `board-cmd-${b.id}`,
+              area: PALETTE_AREA,
+              data: {
+                id: `boards.open.${b.id}`,
+                label: `Open board: ${b.title || b.id}`,
+                keywords: ['board', 'boards', b.id, b.title || ''],
+                run: () => host.navigate(`/boards/${b.id}`)
+              }
+            })
+          } catch (err) {}
+        }
+      })
+      .catch(() => {})
+  }
+}
