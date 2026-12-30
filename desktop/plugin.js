@@ -700,39 +700,55 @@ export default {
     // registrations are fine (the app's contribution store is reactive). At app
     // boot the gateway may not be connected yet, so retry with backoff and keep
     // a slow poll to pick up boards added after the plugin loaded.
-    const have = new Set()
+    const have = new Map() // board id -> disposers (so a removed board leaves the rail)
+    const removeBoard = id => {
+      const disposers = have.get(id)
+      if (!disposers) return
+      have.delete(id)
+      for (const dispose of disposers) {
+        try {
+          dispose()
+        } catch (err) {}
+      }
+    }
     const registerBoard = b => {
       if (!b || !b.id || have.has(b.id)) return
-      have.add(b.id)
       try {
-        ctx.register({
-          id: `board-nav-${b.id}`,
-          area: SIDEBAR_NAV_AREA,
-          order: 210,
-          data: { path: `/boards/${b.id}`, label: b.title || b.id, codicon: b.icon || 'dashboard' }
-        })
-        ctx.register({
-          id: `board-page-${b.id}`,
-          area: ROUTES_AREA,
-          data: { path: `/boards/${b.id}` },
-          render: () => jsx(BoardPage, { rest, openExternal, boardId: b.id })
-        })
-        ctx.register({
-          id: `board-cmd-${b.id}`,
-          area: PALETTE_AREA,
-          data: {
-            id: `boards.open.${b.id}`,
-            label: `Open board: ${b.title || b.id}`,
-            keywords: ['board', 'boards', b.id, b.title || ''],
-            run: () => host.navigate(`/boards/${b.id}`)
-          }
-        })
+        const disposers = [
+          ctx.register({
+            id: `board-nav-${b.id}`,
+            area: SIDEBAR_NAV_AREA,
+            order: 210,
+            data: { path: `/boards/${b.id}`, label: b.title || b.id, codicon: b.icon || 'dashboard' }
+          }),
+          ctx.register({
+            id: `board-page-${b.id}`,
+            area: ROUTES_AREA,
+            data: { path: `/boards/${b.id}` },
+            render: () => jsx(BoardPage, { rest, openExternal, boardId: b.id })
+          }),
+          ctx.register({
+            id: `board-cmd-${b.id}`,
+            area: PALETTE_AREA,
+            data: {
+              id: `boards.open.${b.id}`,
+              label: `Open board: ${b.title || b.id}`,
+              keywords: ['board', 'boards', b.id, b.title || ''],
+              run: () => host.navigate(`/boards/${b.id}`)
+            }
+          })
+        ]
+        have.set(b.id, disposers)
       } catch (err) {}
     }
     const syncBoards = attempt => {
       rest('/boards')
         .then(res => {
           const boards = (res && res.boards) || []
+          const ids = new Set(boards.map(b => b && b.id).filter(Boolean))
+          for (const id of [...have.keys()]) {
+            if (!ids.has(id)) removeBoard(id)
+          }
           for (const b of boards) registerBoard(b)
           if (boards.length === 0 && attempt < 6) ctx.setTimeout(() => syncBoards(attempt + 1), 2000)
         })
