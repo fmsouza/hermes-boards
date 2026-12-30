@@ -137,6 +137,17 @@
         "subtitle": "subtitle",
         "url": "url"
       }
+    },
+    {
+      "title": "Open issues by label",
+      "subtitle": "distribution of open Gitea issues",
+      "icon": "graph",
+      "type": "chart",
+      "source": "ops",
+      "path": "derived.issue_labels",
+      "chart": {
+        "kind": "donut"
+      }
     }
   ]
 }

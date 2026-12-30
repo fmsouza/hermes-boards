@@ -231,6 +231,51 @@ designed layout. Options you can set in the JSON:
 - Board-level: `title`, `description`, `icon`, plus per-board colors from the
   app's theme variables (light/dark follow the app).
 
+## Scoping boards to agents
+
+A board can be limited to specific Hermes agents (profiles):
+
+```json
+{"id": "pera-ops", "title": "Pera Ops", "agents": ["pera"], ...}
+```
+
+- `"agents"` (or `"agent"`) takes a profile name or a list; omitted or `["*"]`
+  means every agent. The frontend sends the active agent (the app's
+  `host.state.profile`) as `?agent=<profile>` on `/boards`, `/run` and
+  `/source`; the backend filters the list and refuses to run a board for
+  another agent (`{ok:false, scoped:true}`).
+- Dropping a board file in `~/.hermes/profiles/<profile>/boards/` scopes it to
+  that profile implicitly (no `agents` field needed).
+- The rail follows the active agent: switching agents re-syncs the per-board
+  rows (the plugin subscribes to the profile atom), so scoped rows appear and
+  disappear as you switch.
+- `New board` in the Boards screen writes to the current home's `boards/` dir;
+  for a profile-scoped board add `"agents": [...]` to the JSON (or create the
+  file under the profile's `boards/` folder).
+- `GET /boards?agent=<profile>` also lists each board's `agents` in the summary.
+
+## Charts
+
+Add a `chart` section over rows from a source (array of objects, or a
+`{label: value}` map):
+
+```json
+{"title": "Open issues by label", "type": "chart", "icon": "graph",
+ "source": "ops", "path": "derived.issue_labels",
+ "chart": {"kind": "donut", "unit": ""}}
+```
+
+- `chart.kind`: `bar` (default), `line` (area+line) or `donut` (ring + legend
+  with value and %).
+- `chart.x` / `chart.y`: field names for the label and the number (default
+  `label` / `value`).
+- Optional: `chart.unit` (suffix on values, e.g. `%` or ` EUR`), `chart.height`
+  (bar/line, default 200), `chart.colors` (donut palette; defaults to the app
+  accent plus seven theme colors).
+- Charts are inline SVG scaled to the card width, with hover titles showing the
+  exact value and theme-aware gridlines/labels; empty/error states are styled
+  notes.
+
 ## Editing boards in the app
 
 The **Boards** screen has full CRUD:

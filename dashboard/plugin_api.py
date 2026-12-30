@@ -90,6 +90,42 @@ def _board_dirs() -> list[Path]:
     return dirs
 
 
+def _board_roots() -> list[tuple[Path, str | None]]:
+    """(directory, implicit agent) for every place boards can live.
+    Global dirs first, then per-profile dirs ~/.hermes/profiles/<name>/boards."""
+    roots: list[tuple[Path, str | None]] = [(d, None) for d in _board_dirs()]
+    profiles = Path.home() / ".hermes" / "profiles"
+    try:
+        for pdir in sorted(profiles.iterdir()):
+            bdir = pdir / "boards"
+            if pdir.is_dir() and bdir.is_dir():
+                roots.append((bdir, pdir.name))
+    except OSError:
+        pass
+    return roots
+
+
+def _board_agents(board: dict) -> list[str]:
+    """Agents a board is scoped to; [] means every agent."""
+    a = board.get("agents")
+    if a is None:
+        a = board.get("agent")
+    if not a:
+        return []
+    if isinstance(a, str):
+        return [a]
+    if isinstance(a, list):
+        return [str(x) for x in a if x]
+    return []
+
+
+def _visible_to(board: dict, agent: str | None) -> bool:
+    agents = _board_agents(board)
+    if not agents or "*" in agents or not agent:
+        return True
+    return agent in agents
+
+
 def _strip_comments(text: str) -> str:
     """Allow // and /* */ comments in board files (JSON doesn't, humans do)."""
     text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
@@ -136,12 +172,15 @@ def _all_boards() -> dict[str, dict]:
     """id -> board (a board in the home boards/ dir wins over the default-home copy)."""
     found: dict[str, dict] = {}
     with _boards_lock:
-        for directory in reversed(_board_dirs()):  # later dirs win
+        roots = _board_roots()
+        for directory, profile in reversed(roots):  # later roots win
             if not directory.is_dir():
                 continue
             for path in sorted(directory.glob("*.json")):
                 board = _load_board_file(path)
                 if board:
+                    if profile and not _board_agents(board):
+                        board["agents"] = [profile]  # implicit scope from its folder
                     found[board["id"]] = board
     return found
 
@@ -154,6 +193,7 @@ def _summary(board: dict) -> dict:
         "icon": board.get("icon") or "dashboard",
         "order": board.get("order", 100),
         "refreshSeconds": board.get("refreshSeconds", 60),
+        "agents": _board_agents(board),
     }
 
 
@@ -327,18 +367,21 @@ def _resolve_source(cfg: dict, params: dict | None = None) -> dict:
 
 
 @router.get("/boards")
-async def boards():
+async def boards(agent: str | None = None):
     allb = _all_boards()
-    items = sorted((_summary(b) for b in allb.values()), key=lambda b: (b.get("order", 100), b.get("title", "")))
-    return {"ok": True, "boards": items, "dirs": [str(d) for d in _board_dirs()]}
+    visible = [b for b in allb.values() if _visible_to(b, agent)]
+    items = sorted((_summary(b) for b in visible), key=lambda b: (b.get("order", 100), b.get("title", "")))
+    return {"ok": True, "boards": items, "agent": agent or None, "dirs": [str(d) for d in _board_dirs()]}
 
 
 @router.get("/run")
-async def run(board: str, force: int = 0):
+async def run(board: str, force: int = 0, agent: str | None = None):
     allb = _all_boards()
     b = allb.get(board)
     if not b:
         return {"ok": False, "error": f"board '{board}' not found", "boards": [_summary(x) for x in allb.values()]}
+    if not _visible_to(b, agent):
+        return {"ok": False, "error": f"board '{board}' is scoped to other agents ({', '.join(_board_agents(b))})", "scoped": True}
     ttl = float(b.get("refreshSeconds") or DEFAULT_TTL)
     now = time.time()
     sources: dict[str, dict] = {}
@@ -376,17 +419,19 @@ async def run(board: str, force: int = 0):
 
 
 @router.get("/source")
-async def source(request: Request, board: str, name: str, force: int = 0):
+async def source(request: Request, board: str, name: str, force: int = 0, agent: str | None = None):
     """Resolve ONE named source on demand; extra query params fill {placeholders}.
     Used for detail views: /source?board=portavia-ops&name=message&uid=24."""
     allb = _all_boards()
     b = allb.get(board)
     if not b:
         return {"ok": False, "error": f"board '{board}' not found"}
+    if not _visible_to(b, agent):
+        return {"ok": False, "error": f"board '{board}' is scoped to other agents ({', '.join(_board_agents(b))})", "scoped": True}
     cfg = (b.get("sources") or {}).get(name)
     if not isinstance(cfg, dict):
         return {"ok": False, "error": f"source '{name}' not found in board '{board}'"}
-    params = {k: v for k, v in dict(request.query_params).items() if k not in ("board", "name", "force")}
+    params = {k: v for k, v in dict(request.query_params).items() if k not in ("board", "name", "force", "agent")}
     key = f"{board}/{name}?" + ",".join(f"{k}={v}" for k, v in sorted(params.items())) if params else f"{board}/{name}"
     now = time.time()
     ttl = float(b.get("refreshSeconds") or DEFAULT_TTL)
@@ -427,7 +472,7 @@ def _primary_boards_dir() -> Path:
 
 
 def _board_file(board_id: str) -> Path | None:
-    for d in (_primary_boards_dir(), Path.home() / ".hermes" / "boards"):
+    for d, _profile in _board_roots():
         p = d / f"{board_id}.json"
         if p.exists():
             return p
@@ -443,7 +488,7 @@ def _drop_board_cache(board_id: str) -> None:
 def _validate_board(data: dict) -> list[str]:
     warnings: list[str] = []
     ok_sources = {"probe", "http_json", "http_text", "file", "command"}
-    ok_sections = {"probes", "list", "table", "markdown", "links"}
+    ok_sections = {"probes", "list", "table", "markdown", "links", "chart"}
     sources = data.get("sources") or {}
     if not isinstance(sources, dict):
         warnings.append("sources must be an object")

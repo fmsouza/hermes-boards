@@ -28,7 +28,8 @@ import {
   Tip,
   haptic,
   host,
-  useQuery
+  useQuery,
+  useValue
 } from '@hermes/plugin-sdk'
 import { useEffect, useState } from 'react'
 import { jsx, jsxs } from 'react/jsx-runtime'
@@ -505,22 +506,232 @@ function LinksSection({ section, src, openExternal }) {
   })
 }
 
+function currentAgent() {
+  try {
+    const v = host.state && host.state.profile && typeof host.state.profile.get === 'function' ? host.state.profile.get() : undefined
+    return v || undefined
+  } catch (err) {
+    return undefined
+  }
+}
+
+function useAgentProfile() {
+  let v
+  try {
+    v = useValue(host.state.profile)
+  } catch (err) {
+    v = undefined
+  }
+  return v || undefined
+}
+
+function withAgent(url, agent) {
+  if (!agent) return url
+  return `${url}${url.includes('?') ? '&' : '?'}agent=${encodeURIComponent(agent)}`
+}
+
+function shorten(text, n) {
+  const t = String(text)
+  return t.length > n ? `${t.slice(0, n - 1)}…` : t
+}
+
+const CHART_PALETTE = [
+  'var(--ui-accent, var(--accent))',
+  '#7c9cff',
+  '#f6a94a',
+  '#4fb286',
+  '#d96c6c',
+  '#9d7bff',
+  '#3fb6c4',
+  '#9aa4b2'
+]
+
+function chartRows(section, src) {
+  const cfg = section.chart || {}
+  let raw = pick(src.data, section.path)
+  if (raw && !Array.isArray(raw) && typeof raw === 'object') {
+    raw = Object.entries(raw).map(([k, v]) => ({ label: k, value: v }))
+  }
+  if (!Array.isArray(raw)) return null
+  const xKey = cfg.x || 'label'
+  const yKey = cfg.y || 'value'
+  return raw
+    .map(r => ({ label: String(pick(r, xKey) ?? ''), value: Number(pick(r, yKey)) }))
+    .filter(r => r.label !== '' && Number.isFinite(r.value))
+}
+
+function BarChart({ rows, unit, height }) {
+  const H = Math.max(140, height || 200)
+  const W = 640
+  const padTop = 20
+  const padBottom = 30
+  const padX = 6
+  const max = Math.max(...rows.map(r => r.value), 0) || 1
+  const innerW = W - padX * 2
+  const innerH = H - padTop - padBottom
+  const baseY = padTop + innerH
+  const slot = innerW / rows.length
+  const bw = Math.min(46, Math.max(8, slot * 0.56))
+  const accent = CHART_PALETTE[0]
+  const labelEvery = rows.length > 10 ? Math.ceil(rows.length / 10) : 1
+  return jsx('svg', {
+    viewBox: `0 0 ${W} ${H}`,
+    role: 'img',
+    style: { width: '100%', maxHeight: H, height: 'auto', display: 'block' },
+    children: [
+      ...[0.25, 0.5, 0.75, 1].map((f, i) =>
+        jsx('line', {
+          x1: padX, x2: W - padX, y1: baseY - innerH * f, y2: baseY - innerH * f,
+          stroke: C.stroke, strokeWidth: 1, strokeDasharray: f === 1 ? undefined : '3 4', opacity: f === 1 ? 1 : 0.55
+        }, `grid-${i}`)
+      ),
+      ...rows.map((r, i) => {
+        const h = Math.max(2, (Math.max(r.value, 0) / max) * innerH)
+        const x = padX + slot * i + (slot - bw) / 2
+        const y = baseY - h
+        return jsxs('g', {
+          key: `bar-${i}`,
+          children: [
+            jsx('title', { children: `${r.label}: ${r.value}${unit || ''}` }),
+            jsx('rect', { x, y, width: bw, height: h, rx: 3, fill: accent, opacity: 0.88 }),
+            jsx('text', { x: x + bw / 2, y: y - 6, textAnchor: 'middle', fontSize: 10.5, fill: C.secondary, children: `${r.value}${unit || ''}` }),
+            i % labelEvery === 0 ? jsx('text', { x: x + bw / 2, y: baseY + 17, textAnchor: 'middle', fontSize: 10.5, fill: C.tertiary, children: shorten(r.label, 12) }, `lab-${i}`) : null
+          ]
+        })
+      })
+    ]
+  })
+}
+
+function LineChart({ rows, unit, height }) {
+  const H = Math.max(140, height || 200)
+  const W = 640
+  const padTop = 20
+  const padBottom = 30
+  const padX = 10
+  const max = Math.max(...rows.map(r => r.value), 0) || 1
+  const innerW = W - padX * 2
+  const innerH = H - padTop - padBottom
+  const baseY = padTop + innerH
+  const stepX = rows.length > 1 ? innerW / (rows.length - 1) : 0
+  const pts = rows.map((r, i) => ({
+    x: rows.length > 1 ? padX + stepX * i : padX + innerW / 2,
+    y: baseY - (Math.max(r.value, 0) / max) * innerH,
+    ...r
+  }))
+  const line = pts.map(pt => `${pt.x.toFixed(1)},${pt.y.toFixed(1)}`).join(' ')
+  const area = `${padX + innerW},${baseY} ${line} ${pts[0].x.toFixed(1)},${baseY}`
+  const accent = CHART_PALETTE[0]
+  const labelEvery = rows.length > 8 ? Math.ceil(rows.length / 8) : 1
+  return jsx('svg', {
+    viewBox: `0 0 ${W} ${H}`,
+    role: 'img',
+    style: { width: '100%', maxHeight: H, height: 'auto', display: 'block' },
+    children: [
+      ...[0.5, 1].map((f, i) =>
+        jsx('line', {
+          x1: padX, x2: W - padX, y1: baseY - innerH * f, y2: baseY - innerH * f,
+          stroke: C.stroke, strokeWidth: 1, strokeDasharray: f === 1 ? undefined : '3 4', opacity: f === 1 ? 1 : 0.55
+        }, `grid-${i}`)
+      ),
+      jsx('polygon', { points: area, fill: accent, opacity: 0.12 }),
+      jsx('polyline', { points: line, fill: 'none', stroke: accent, strokeWidth: 2, strokeLinejoin: 'round', strokeLinecap: 'round' }),
+      ...pts.map((pt, i) =>
+        jsxs('g', {
+          key: `pt-${i}`,
+          children: [
+            jsx('title', { children: `${pt.label}: ${pt.value}${unit || ''}` }),
+            jsx('circle', { cx: pt.x, cy: pt.y, r: 3.2, fill: accent, stroke: 'var(--ui-surface, var(--background, #fff))', strokeWidth: 1.5 }),
+            i % labelEvery === 0 ? jsx('text', { x: pt.x, y: baseY + 17, textAnchor: 'middle', fontSize: 10.5, fill: C.tertiary, children: shorten(pt.label, 10) }, `lab-${i}`) : null
+          ]
+        })
+      )
+    ]
+  })
+}
+
+function DonutChart({ rows, unit, colors }) {
+  const palette = Array.isArray(colors) && colors.length ? colors : CHART_PALETTE
+  const positive = rows.filter(r => r.value > 0)
+  const total = positive.reduce((sum, r) => sum + r.value, 0) || 1
+  const radius = 60
+  const circ = 2 * Math.PI * radius
+  let offset = 0
+  const segments = positive.map((r, i) => {
+    const frac = r.value / total
+    const len = Math.max(0, frac * circ - 1.5)
+    const seg = { ...r, frac, len, offset, color: palette[i % palette.length] }
+    offset += frac * circ
+    return seg
+  })
+  return jsxs('div', {
+    style: { display: 'flex', alignItems: 'center', gap: 20, flexWrap: 'wrap' },
+    children: [
+      jsx('svg', {
+        viewBox: '0 0 160 160',
+        role: 'img',
+        style: { width: 160, height: 160, flex: '0 0 auto', transform: 'rotate(-90deg)' },
+        children: positive.length === 0
+          ? jsx('circle', { cx: 80, cy: 80, r: radius, fill: 'none', stroke: C.stroke, strokeWidth: 18 })
+          : segments.map((sg, i) =>
+              jsx('circle', {
+                cx: 80, cy: 80, r: radius, fill: 'none', stroke: sg.color, strokeWidth: 18,
+                strokeDasharray: `${sg.len.toFixed(2)} ${(circ - sg.len).toFixed(2)}`,
+                strokeDashoffset: (-sg.offset).toFixed(2),
+                children: jsx('title', { children: `${sg.label}: ${sg.value}${unit || ''}` })
+              }, `seg-${i}`)
+            )
+      }),
+      jsx('div', {
+        style: { display: 'flex', flexDirection: 'column', gap: 5, flex: '1 1 160px', minWidth: 140 },
+        children: segments.map((sg, i) =>
+          jsxs('div', {
+            key: `leg-${i}`,
+            style: { display: 'flex', alignItems: 'center', gap: 7, fontSize: 12, color: C.secondary },
+            children: [
+              jsx('span', { style: { width: 9, height: 9, borderRadius: 3, background: sg.color, flex: '0 0 auto' } }),
+              jsx('span', { style: { flex: '1 1 auto', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: C.primary }, children: sg.label }),
+              jsx('span', { style: { fontVariantNumeric: 'tabular-nums', color: C.tertiary }, children: `${sg.value}${unit || ''} · ${Math.round(sg.frac * 100)}%` })
+            ]
+          }, `leg-${i}`)
+        )
+      })
+    ]
+  })
+}
+
+function ChartSection({ section, src }) {
+  if (!src) return emptyNote('No source configured.')
+  if (!src.ok) return errorNote(src.error || 'source failed')
+  const rows = chartRows(section, src)
+  if (rows === null) return emptyNote('Source returned no chart rows at the configured path.')
+  if (rows.length === 0) return emptyNote(section.empty || 'No chart data.')
+  const cfg = section.chart || {}
+  const kind = String(cfg.kind || 'bar').toLowerCase()
+  const unit = cfg.unit || ''
+  if (kind === 'donut') return jsx(DonutChart, { rows, unit, colors: cfg.colors })
+  if (kind === 'line') return jsx(LineChart, { rows, unit, height: Number(cfg.height) || 200 })
+  return jsx(BarChart, { rows, unit, height: Number(cfg.height) || 200 })
+}
+
 function SectionBody({ section, src, openExternal, onOpenDetail }) {
   const type = String(section.type || 'markdown').toLowerCase()
   if (type === 'probes') return jsx(Probes, { src })
   if (type === 'list') return jsx(ListSection, { section, src, openExternal, onOpenDetail })
   if (type === 'table') return jsx(TableSection, { section, src })
   if (type === 'links') return jsx(LinksSection, { section, src, openExternal })
+  if (type === 'chart') return jsx(ChartSection, { section, src })
   return jsx(MarkdownSection, { section, src, openExternal })
 }
 
 function DetailModal({ rest, boardId, detail, onClose, openExternal }) {
+  const agent = useAgentProfile()
   const q = useQuery({
-    queryKey: ['boards', 'source', boardId, detail && detail.source, detail && detail.value],
+    queryKey: ['boards', 'source', boardId, detail && detail.source, detail && detail.value, agent || ''],
     queryFn: () => {
       const p = detail.param || 'id'
       return rest(
-        `/source?board=${encodeURIComponent(boardId)}&name=${encodeURIComponent(detail.source)}&${encodeURIComponent(p)}=${encodeURIComponent(detail.value)}`
+        withAgent(`/source?board=${encodeURIComponent(boardId)}&name=${encodeURIComponent(detail.source)}&${encodeURIComponent(p)}=${encodeURIComponent(detail.value)}`, agent)
       )
     },
     enabled: Boolean(detail),
@@ -615,9 +826,10 @@ function DetailModal({ rest, boardId, detail, onClose, openExternal }) {
 }
 
 function BoardPage({ rest, openExternal, boardId }) {
+  const agent = useAgentProfile()
   const query = useQuery({
-    queryKey: ['boards', 'run', boardId],
-    queryFn: () => rest(`/run?board=${encodeURIComponent(boardId)}`),
+    queryKey: ['boards', 'run', boardId, agent || ''],
+    queryFn: () => rest(withAgent(`/run?board=${encodeURIComponent(boardId)}`, agent)),
     refetchInterval: q => {
       const sec = q?.state?.data?.board?.refreshSeconds
       return (Number(sec) || 60) * 1000
@@ -1027,9 +1239,10 @@ function DeleteBoardDialog({ rest, boardId, title, onClose, onDeleted }) {
 }
 
 function BoardsIndexPage({ rest, openExternal }) {
+  const agent = useAgentProfile()
   const query = useQuery({
-    queryKey: ['boards', 'list'],
-    queryFn: () => rest('/boards'),
+    queryKey: ['boards', 'list', agent || ''],
+    queryFn: () => rest(withAgent('/boards', agent)),
     staleTime: 30000
   })
   const list = (query.data && query.data.boards) || []
@@ -1231,7 +1444,7 @@ export default {
       } catch (err) {}
     }
     const syncBoards = attempt => {
-      rest('/boards')
+      rest(withAgent('/boards', currentAgent()))
         .then(res => {
           const boards = (res && res.boards) || []
           const ids = new Set(boards.map(b => b && b.id).filter(Boolean))
@@ -1249,6 +1462,21 @@ export default {
     syncBoards(0)
     try {
       ctx.setInterval(() => syncBoards(99), 30000)
+    } catch (err) {}
+    // Follow the active agent: a board scoped to other agents leaves the rail
+    // (and a scoped board appears) as soon as the user switches agents.
+    try {
+      const atom = host.state && host.state.profile
+      if (atom && typeof atom.subscribe === 'function') {
+        const unsub = atom.subscribe(() => syncBoards(99))
+        if (typeof ctx.onDispose === 'function') {
+          ctx.onDispose(() => {
+            try {
+              unsub()
+            } catch (err) {}
+          })
+        }
+      }
     } catch (err) {}
   }
 }

@@ -643,6 +643,16 @@ def _overview_cli() -> dict:
             }
         )
 
+    label_counts = {}
+    for it in issues:
+        labels = [str(l) for l in (it.get("labels") or []) if l] or ["unlabeled"]
+        for lb in labels:
+            label_counts[lb] = label_counts.get(lb, 0) + 1
+    issue_labels = [
+        {"label": k, "value": v}
+        for k, v in sorted(label_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:10]
+    ]
+
     needs_rows = []
     escal_open = (escal.get("open") or []) if escal.get("ok") else []
     for e in escal_open:
@@ -737,6 +747,7 @@ def _overview_cli() -> dict:
             "stats": stats,
             "mail_rows": mail_rows,
             "issue_rows": issue_rows,
+        "issue_labels": issue_labels,
             "needs_rows": needs_rows,
             "report_text": "\n".join(report_lines),
         },
