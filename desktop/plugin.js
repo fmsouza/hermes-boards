@@ -1791,18 +1791,26 @@ export default {
       ctx.setInterval(() => syncBoards(99), 30000)
     } catch (err) {}
     // Follow the active agent: a board scoped to other agents leaves the rail
-    // (and a scoped board appears) as soon as the user switches agents.
+    // (and a scoped board appears) as soon as the user switches agents. Also
+    // follow the gateway connection (switching between gateways re-scopes the
+    // list to another backend) and its socket state (a (re)opened socket may
+    // have missed the first fetch).
     try {
-      const atom = host.state && host.state.profile
-      if (atom && typeof atom.subscribe === 'function') {
-        const unsub = atom.subscribe(() => syncBoards(99))
-        if (typeof ctx.onDispose === 'function') {
-          ctx.onDispose(() => {
+      const atoms = [host.state && host.state.profile, host.state && host.state.gatewayProfile, host.state && host.state.gateway]
+      const unsubs = []
+      for (const atom of atoms) {
+        if (atom && typeof atom.subscribe === 'function') {
+          unsubs.push(atom.subscribe(() => syncBoards(99)))
+        }
+      }
+      if (unsubs.length && typeof ctx.onDispose === 'function') {
+        ctx.onDispose(() => {
+          for (const unsub of unsubs) {
             try {
               unsub()
             } catch (err) {}
-          })
-        }
+          }
+        })
       }
     } catch (err) {}
   }
