@@ -177,7 +177,10 @@ second source with a placeholder filled from the row:
 
 - `detail.source` — name of another source in the same board; its config strings
   use `{uid}` style placeholders (`param` names the query parameter; `valuePath`
-  is the dot path in the row, defaulting to `param`).
+  is the dot path in the row, defaulting to `param`). Never name the param
+  `board`, `name`, `force` or `agent` — `/source` reserves those for itself
+  (the source name is `name`), so the value is dropped before the provider runs;
+  use e.g. `key`. The board editor warns about this.
 - Mark such sources `"onDemand": true` so `/run` skips resolving them (they are
   only fetched when the modal opens, via `GET /api/plugins/boards/source?board=<id>&name=<source>&<param>=<value>`).
 - The modal renders the resolved source: `data.text` pre-wrapped (plus `links`

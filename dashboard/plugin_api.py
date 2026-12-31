@@ -509,6 +509,17 @@ def _validate_board(data: dict) -> list[str]:
             warnings.append(f"section {i + 1}: source '{src}' is not defined")
         if t == "table" and not sec.get("columns"):
             warnings.append(f"section {i + 1}: a table needs columns")
+        detail = (sec.get("item") or {}).get("detail") if isinstance(sec.get("item"), dict) else None
+        if isinstance(detail, dict):
+            reserved = {"board", "name", "force", "agent"}
+            names = []
+            if isinstance(detail.get("params"), dict):
+                names = list(detail["params"].keys())
+            elif detail.get("param"):
+                names = [str(detail["param"])]
+            bad = [n for n in names if n in reserved]
+            if bad:
+                warnings.append(f"section {i + 1} ('{sec.get('title') or ''}'): detail param {', '.join(bad)} is reserved by the /source route and will be dropped (use another name, e.g. key)")
     for i, st in enumerate(data.get("stats") or []):
         src = st.get("source") if isinstance(st, dict) else None
         if src and src not in sources:

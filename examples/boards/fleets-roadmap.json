@@ -21,7 +21,7 @@
     },
     "initiative": {
       "type": "command",
-      "command": "python3 ~/.hermes/boards/scripts/fleets_board.py initiative {name}",
+      "command": "python3 ~/.hermes/boards/scripts/fleets_board.py initiative {key}",
       "json": true,
       "timeout": 45,
       "onDemand": true
@@ -417,7 +417,7 @@
       "item": {
         "detail": {
           "source": "initiative",
-          "param": "name",
+          "param": "key",
           "valuePath": "name",
           "render": "markdown"
         }
