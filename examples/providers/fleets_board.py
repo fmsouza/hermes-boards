@@ -34,7 +34,7 @@ UA = "Mozilla/5.0 Hermes Board"
 REPO_DEFAULT = "gaialab/fleets"
 COMPANY_REPO = "gaialab/company"
 WEB_DEFAULT = "https://gitea.gaialab.space"
-SNAPSHOT_VERSION = 8
+SNAPSHOT_VERSION = 9
 
 OPEN_TTL = int(os.environ.get("FLEETS_BOARD_OPEN_TTL", "120"))
 CLOSED_TTL = int(os.environ.get("FLEETS_BOARD_CLOSED_TTL", "600"))
@@ -677,6 +677,8 @@ def _derive(snap: dict) -> dict:
             out.append({"label": f"{day.strftime('%b')} {day.day}", "value": sum(1 for x in ds if x < end)})
         return out
 
+    ms_due = {m.get("id"): (m.get("due_on") or "")[:10] for m in milestones
+              if m.get("state") == "open" and (m.get("due_on") or "").strip()}
     init_keys = sorted(set(init_open) | set(init_closed), key=lambda k: (-len(init_open.get(k, [])), k))
     initiative_rows = []
     for key in init_keys:
@@ -687,23 +689,39 @@ def _derive(snap: dict) -> dict:
         active_n = sum(1 for r in op if r.get("state") in AGENT_STATES or r.get("state") == "queued")
         blocked_n = sum(1 for r in op if r.get("state") == "blocked")
         title = INITIATIVE_TITLES.get(key, key.replace("-", " ").capitalize())
-        sub = f"{len(op)} open · {len(cl)} done"
+        dues = sorted(ms_due[r["milestone_id"]] for r in op if r.get("milestone_id") in ms_due)
+        eff_due = dues[0] if dues else ""
+        due_day = _parse(eff_due) if eff_due else None
+        if due_day:
+            due_day = due_day.replace(tzinfo=timezone.utc)
+        overdue_d = max(0, (now.date() - due_day.date()).days) if due_day else 0
+        due_part = ""
+        if due_day:
+            due_part = f"due {due_day.day} {due_day.strftime('%b')}" + (f" · {overdue_d}d late" if overdue_d else "") + " · "
+        sub = due_part + f"{len(op)} open · {len(cl)} done"
         if active_n:
             sub += f" · {active_n} active"
         if blocked_n:
             sub += f" · {blocked_n} blocked"
         pace7 = _pace7(cl)
         eta_txt = _eta_text(len(op), pace7)
-        tone = "warn" if len(op) and (blocked_n or pace7 == 0) else "default"
+        if overdue_d >= 14:
+            tone = "danger"
+        elif overdue_d > 0 or (len(op) and (blocked_n or pace7 == 0)):
+            tone = "warn"
+        else:
+            tone = "default"
         initiative_rows.append({
             "name": key,
             "title": title,
             "subtitle": sub,
-            "badge": "",
+            "badge": f"{overdue_d}d late" if overdue_d else "",
             "open": len(op),
             "closed": len(cl),
             "pct": pct,
             "blocked": blocked_n,
+            "due": eff_due,
+            "overdue": overdue_d,
             "tone": tone,
             "metrics": [
                 ["Open", str(len(op))],
@@ -716,6 +734,7 @@ def _derive(snap: dict) -> dict:
             "spark": _cum_series(cl, 14) if cl else [],
             "spark_label": "done · last 14d",
         })
+    initiative_rows.sort(key=lambda r: (0, r["due"], -r["open"]) if r.get("due") else (1, "", -r["open"]))
 
     # ── epics / roadmap (milestones with open tickets)
     open_in_ms = defaultdict(list)
@@ -785,7 +804,7 @@ def _derive(snap: dict) -> dict:
             "spark": _cum_series(cl_recs, 14) if cl_recs else [],
             "spark_label": "done · last 14d",
         })
-    epic_rows.sort(key=lambda e: (-e["open"], -e["overdue"], e["pct"]))
+    epic_rows.sort(key=lambda e: (0, e["due"], -e["open"]) if e.get("due") else (1, "", -e["open"]))
 
     # ── roadmap forecast (active epics)
     active_epic_ids = {e["id"] for e in epic_rows}

@@ -408,7 +408,7 @@
     {
       "tab": "roadmap",
       "title": "Initiatives",
-      "subtitle": "progress, pace and forecast — click a card for detail",
+      "subtitle": "by delivery date — most late first, click a card for detail",
       "icon": "layers",
       "type": "cards",
       "source": "overview",
@@ -426,7 +426,7 @@
     {
       "tab": "roadmap",
       "title": "Epics",
-      "subtitle": "progress, pace and forecast — biggest first, click a card for detail",
+      "subtitle": "by delivery date — most late first, click a card for detail",
       "icon": "milestone",
       "type": "cards",
       "source": "overview",
