@@ -1,29 +1,17 @@
 {
   "id": "portavia-ops",
   "title": "Portavia Ops",
-  "description": "business operations \u2014 product, support, escalations, weekly report",
+  "description": "business operations — what needs you, support, product and weekly growth",
   "icon": "pulse",
   "order": 50,
   "refreshSeconds": 60,
+  "agentProfile": "portavia",
   "sources": {
-    "probes": {
-      "type": "probe",
-      "items": [
-        {
-          "name": "Site",
-          "url": "https://portavia.app"
-        },
-        {
-          "name": "App",
-          "url": "https://my.portavia.app"
-        }
-      ]
-    },
     "ops": {
       "type": "command",
       "command": "python3 ~/.hermes/boards/scripts/portavia_ops.py overview",
       "json": true,
-      "timeout": 90
+      "timeout": 120
     },
     "message": {
       "type": "command",
@@ -33,114 +21,190 @@
       "onDemand": true
     }
   },
+  "tabs": [
+    {
+      "id": "today",
+      "label": "Needs you",
+      "source": "ops",
+      "countPath": "derived.tab_counts.today"
+    },
+    {
+      "id": "support",
+      "label": "Support",
+      "source": "ops",
+      "countPath": "derived.tab_counts.support"
+    },
+    {
+      "id": "product",
+      "label": "Product",
+      "source": "ops",
+      "countPath": "derived.tab_counts.product"
+    },
+    {
+      "id": "weekly",
+      "label": "Weekly",
+      "source": "ops"
+    }
+  ],
   "stats": [
     {
-      "label": "Support inbox",
+      "label": "Needs you",
       "source": "ops",
       "path": "derived.stats.0.value",
       "hintSource": "ops",
       "hintPath": "derived.stats.0.hint",
-      "tonePath": "derived.stats.0.tone"
+      "tonePath": "derived.stats.0.tone",
+      "tab": "today"
     },
     {
-      "label": "Open issues",
+      "label": "Support inbox",
       "source": "ops",
       "path": "derived.stats.1.value",
       "hintSource": "ops",
       "hintPath": "derived.stats.1.hint",
-      "tonePath": "derived.stats.1.tone"
+      "tonePath": "derived.stats.1.tone",
+      "tab": "support"
     },
     {
-      "label": "Needs Fred",
+      "label": "Open issues",
       "source": "ops",
       "path": "derived.stats.2.value",
       "hintSource": "ops",
       "hintPath": "derived.stats.2.hint",
-      "tonePath": "derived.stats.2.tone"
+      "tonePath": "derived.stats.2.tone",
+      "tab": "product"
     },
     {
-      "label": "Weekly reach",
+      "label": "Uptime",
       "source": "ops",
       "path": "derived.stats.3.value",
       "hintSource": "ops",
       "hintPath": "derived.stats.3.hint",
-      "tonePath": "derived.stats.3.tone"
+      "tonePath": "derived.stats.3.tone",
+      "tab": "product"
+    },
+    {
+      "label": "Weekly reach",
+      "source": "ops",
+      "path": "derived.stats.4.value",
+      "hintSource": "ops",
+      "hintPath": "derived.stats.4.hint",
+      "tonePath": "derived.stats.4.tone",
+      "tab": "weekly"
     }
   ],
   "sections": [
     {
-      "title": "Product",
-      "subtitle": "live availability",
-      "icon": "globe",
-      "type": "probes",
-      "source": "probes",
-      "wide": true
+      "tab": "today",
+      "title": "Needs you",
+      "subtitle": "escalations, report asks, unread mail and stale tickets — press one for context and next steps",
+      "icon": "warning",
+      "type": "feed",
+      "source": "ops",
+      "path": "derived.today_items",
+      "wide": true,
+      "empty": "Nothing needs you right now."
     },
     {
-      "title": "Needs Fred",
-      "subtitle": "open escalations + report asks",
-      "icon": "warning",
+      "tab": "today",
+      "title": "Signals",
+      "subtitle": "what needs attention and the numbers behind it",
+      "icon": "pulse",
       "type": "list",
       "source": "ops",
-      "path": "derived.needs_rows",
+      "path": "derived.signals_rows",
+      "wide": true,
       "item": {
         "title": "title",
-        "subtitle": "subtitle"
+        "subtitle": "subtitle",
+        "badge": "badge",
+        "badgeVariants": {
+          "ok": "success",
+          "watch": "warn",
+          "act": "destructive"
+        },
+        "tab": "tab"
       },
-      "empty": "Nothing waiting on Fred."
+      "empty": "No signals."
     },
     {
-      "title": "Support inbox",
-      "subtitle": "click a message to read it",
+      "tab": "support",
+      "title": "Audience mail",
+      "subtitle": "real people in the support inbox — click to read",
       "icon": "mail",
       "type": "list",
       "source": "ops",
-      "path": "derived.mail_rows",
+      "path": "derived.audience_rows",
+      "wide": true,
+      "limit": 20,
+      "item": {
+        "title": "title",
+        "subtitle": "subtitle",
+        "badge": "badge",
+        "badgeVariants": {
+          "unseen": "warn",
+          "read": "outline",
+          "system": "muted"
+        },
+        "detail": {
+          "source": "message",
+          "param": "uid",
+          "valuePath": "uid"
+        }
+      },
+      "empty": "No audience mail."
+    },
+    {
+      "tab": "support",
+      "title": "System mail",
+      "subtitle": "sign-ins and delivery notices",
+      "icon": "note",
+      "type": "list",
+      "source": "ops",
+      "path": "derived.system_rows",
       "limit": 12,
       "item": {
         "title": "title",
         "subtitle": "subtitle",
         "badge": "badge",
         "badgeVariants": {
-          "system": "muted",
-          "audience": "default"
+          "unseen": "warn",
+          "read": "outline",
+          "system": "muted"
         },
         "detail": {
           "source": "message",
           "param": "uid",
-          "valuePath": "uid",
-          "render": "text"
+          "valuePath": "uid"
         }
-      }
+      },
+      "empty": "No system mail."
     },
     {
-      "title": "Weekly report",
-      "subtitle": "latest Portavia weekly",
-      "icon": "note",
-      "type": "markdown",
-      "source": "ops",
-      "path": "derived.report_text",
-      "wide": true,
-      "maxHeight": 460,
-      "maxChars": 8000
-    },
-    {
-      "title": "Product issues",
-      "subtitle": "portavia/portavia-app on Gitea \u2014 click to open",
+      "tab": "product",
+      "title": "Open issues",
+      "subtitle": "stalest first — click to open on Gitea",
       "icon": "issues",
       "type": "list",
       "source": "ops",
-      "path": "derived.issue_rows",
-      "limit": 15,
+      "path": "derived.product_rows",
+      "wide": true,
+      "limit": 25,
       "item": {
         "title": "title",
         "subtitle": "subtitle",
+        "badge": "badge",
+        "badgeVariants": {
+          "stale": "warn"
+        },
         "url": "url"
-      }
+      },
+      "empty": "No open issues."
     },
     {
-      "title": "Open issues by label",
-      "subtitle": "distribution of open Gitea issues",
+      "tab": "product",
+      "title": "Open by label",
+      "subtitle": "shape of the product backlog",
       "icon": "graph",
       "type": "chart",
       "source": "ops",
@@ -148,6 +212,51 @@
       "chart": {
         "kind": "donut"
       }
+    },
+    {
+      "tab": "weekly",
+      "title": "Latest weekly report",
+      "subtitle": "numbers, schedule and the report file",
+      "icon": "note",
+      "type": "markdown",
+      "source": "ops",
+      "path": "derived.report_text",
+      "wide": true,
+      "maxHeight": 340,
+      "maxChars": 6000
+    },
+    {
+      "tab": "weekly",
+      "title": "Opinion",
+      "subtitle": "recommendations — press one for context and next steps",
+      "icon": "lightbulb",
+      "type": "feed",
+      "source": "ops",
+      "path": "derived.opinion_items",
+      "wide": true,
+      "empty": "No opinion in this week's report."
+    },
+    {
+      "tab": "weekly",
+      "title": "What people are thinking",
+      "subtitle": "audience signals from the week",
+      "icon": "comment-discussion",
+      "type": "feed",
+      "source": "ops",
+      "path": "derived.thinking_items",
+      "wide": true,
+      "empty": "Nothing noted."
+    },
+    {
+      "tab": "weekly",
+      "title": "Questions & objections",
+      "subtitle": "asked by the audience",
+      "icon": "question",
+      "type": "feed",
+      "source": "ops",
+      "path": "derived.objection_items",
+      "wide": true,
+      "empty": "No questions or objections raised."
     }
   ]
 }

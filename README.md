@@ -195,8 +195,10 @@ is the usual way to build a board over a script (`python3 scripts/probe.py …`)
 - `examples/sites.json` — probes + links.
 - `examples/portavia-weekly.json` — markdown from a file glob.
 - `examples/boards/portavia-ops.json` + `examples/providers/portavia_ops.py` —
-  business-ops board: site probes, support inbox list with a **read-in-modal**
-  detail source, clickable Gitea issues, escalations and the weekly report.
+  tabbed business-ops board (Needs you / Support / Product / Weekly): health
+  signals with tab jumps, a `feed` of what needs a person with next-step
+  actions, support inbox lists with a **read-in-modal** detail source, stalest
+  open Gitea issues, and the weekly report bullets as clickable cards.
 - `examples/boards/cron-jobs.json` + `examples/providers/cron_jobs.py` — Hermes
   scheduled jobs and their run outputs (see "Cron job results board" below).
 - `examples/boards/fleets-roadmap.json` + `examples/providers/fleets_board.py` —

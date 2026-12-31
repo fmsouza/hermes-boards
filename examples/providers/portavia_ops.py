@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import email
 import glob
+import hashlib
 import imaplib
 import json
 import os
@@ -186,8 +187,58 @@ def _decode(value: str | None) -> str:
         return value
 
 
+def _is_system_mail(frm: str, subj: str) -> bool:
+    lf = (frm or "").lower()
+    return (
+        "no-reply@portavia.app" in lf
+        or "support@portavia.app" in lf
+        or "mailer-daemon" in lf
+        or (subj or "").lower().startswith("delivery probe")
+    )
+
+
+def _msg_header(m, num) -> dict | None:
+    try:
+        typ, msg = m.fetch(num, "(FLAGS BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])")
+    except Exception:
+        return None
+    if not msg:
+        return None
+    meta, raw = "", ""
+    for item in msg:
+        if isinstance(item, tuple) and len(item) > 1:
+            if isinstance(item[0], (bytes, bytearray)):
+                meta += item[0].decode("utf-8", "replace")
+            if isinstance(item[1], (bytes, bytearray)):
+                raw += item[1].decode("utf-8", "replace")
+        elif isinstance(item, (bytes, bytearray)):
+            meta += item.decode("utf-8", "replace")
+    if not raw:
+        return None
+    parsed = email.message_from_string(raw)
+    frm = _decode(parsed.get("From"))
+    subj = _decode(parsed.get("Subject"))
+    try:
+        dt = parsedate_to_datetime(parsed.get("Date"))
+        iso = dt.astimezone(timezone.utc).isoformat()
+    except Exception:
+        iso = ""
+    try:
+        uid_val = int(num)
+    except Exception:
+        uid_val = str(num)
+    return {
+        "uid": uid_val,
+        "from": frm,
+        "subject": subj,
+        "date": iso,
+        "system": _is_system_mail(frm, subj),
+        "unseen": "\\Seen" not in meta,
+    }
+
+
 def _mail() -> dict:
-    out: dict = {"ok": False, "inbox": None, "unseen": None, "recent": [], "signIns7d": None, "audience24h": None}
+    out: dict = {"ok": False, "inbox": None, "unseen": None, "recent": [], "unseenMsgs": [], "signIns7d": None, "audience24h": None}
     try:
         ms = _mail_settings()
         if not ms["password"]:
@@ -206,39 +257,18 @@ def _mail() -> dict:
         out["signIns7d"] = len(signins[0].split()) if signins and signins[0] else 0
         recent = []
         for num in reversed(ids[-9:]):
-            typ, msg = m.fetch(num, "(BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])")
-            if not msg or not msg[0]:
-                continue
-            raw = msg[0][1].decode("utf-8", "replace") if isinstance(msg[0][1], bytes) else str(msg[0][1])
-            parsed = email.message_from_string(raw)
-            frm = _decode(parsed.get("From"))
-            subj = _decode(parsed.get("Subject"))
-            try:
-                dt = parsedate_to_datetime(parsed.get("Date"))
-                iso = dt.astimezone(timezone.utc).isoformat()
-            except Exception:
-                iso = ""
-            lower_frm = frm.lower()
-            system = (
-                "no-reply@portavia.app" in lower_frm
-                or "support@portavia.app" in lower_frm
-                or "mailer-daemon" in lower_frm
-                or subj.lower().startswith("delivery probe")
-            )
-            try:
-                uid_val = int(num)
-            except Exception:
-                uid_val = str(num)
-            recent.append(
-                {
-                    "uid": uid_val,
-                    "from": frm,
-                    "subject": subj,
-                    "date": iso,
-                    "system": system,
-                }
-            )
+            h = _msg_header(m, num)
+            if h:
+                recent.append(h)
         out["recent"] = recent
+        un_ids = unseen[0].split() if unseen and unseen[0] else []
+        un_msgs = []
+        for num in un_ids[:20]:
+            h = _msg_header(m, num)
+            if h:
+                h["unseen"] = True
+                un_msgs.append(h)
+        out["unseenMsgs"] = un_msgs
         # audience mail in the last 24 h: SEARCH SINCE yesterday, exclude system senders by header scan
         yday = (datetime.now(timezone.utc) - timedelta(days=1)).strftime("%d-%b-%Y")
         typ, day_ids = m.search(None, "SINCE", yday)
@@ -604,137 +634,275 @@ def _read_message(seq: int) -> dict:
 
 
 
+def _ago(iso: str) -> str:
+    try:
+        dt = datetime.fromisoformat(str(iso).replace("Z", "+00:00"))
+    except Exception:
+        return "?"
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    sec = max(0.0, (datetime.now(timezone.utc) - dt).total_seconds())
+    if sec < 60:
+        return f"{int(sec)}s"
+    if sec < 3600:
+        return f"{int(sec // 60)}m"
+    if sec < 48 * 3600:
+        return f"{int(sec // 3600)}h"
+    return f"{int(sec // 86400)}d"
+
+
+def _short_text(text: str, limit: int) -> str:
+    t = re.sub(r"\s+", " ", text or "").strip()
+    return t if len(t) <= limit else t[: limit - 1].rstrip() + "\u2026"
+
+
+def _idle_days(iso: str):
+    try:
+        dt = datetime.fromisoformat(str(iso).replace("Z", "+00:00"))
+    except Exception:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return max(0, (datetime.now(timezone.utc) - dt).days)
+
+
+def _feed_item(key, title, detail="", tone="muted", tag="", metric="", unit="", facts=(), body="", links=(), actions=(), done=True):
+    return {
+        "key": hashlib.sha1(str(key).encode("utf-8")).hexdigest()[:16],
+        "title": title,
+        "detail": detail,
+        "tone": tone,
+        "tag": tag,
+        "metric": metric,
+        "unit": unit,
+        "dismissable": done,
+        "facts": [[k, str(v)] for k, v in facts if v not in (None, "")],
+        "body": body,
+        "links": [{"label": l, "url": u} for l, u in links if u],
+        "actions": [{"label": l, "prompt": p} for l, p in actions],
+    }
+
+
 def _overview_cli() -> dict:
     mail = _mail()
     gitea = _gitea()
     escal = _escalations()
     report = _report()
+    probes = [_probe(name, url) for name, url in PROBES]
     metrics = (report.get("metrics") or {}) if report.get("ok") else {}
-
-    # ---- derived shapes the board consumes directly -------------------------
     recent = (mail.get("recent") or []) if mail.get("ok") else []
-    mail_rows = []
-    for m in recent[:12]:
-        mail_rows.append(
-            {
-                "title": m.get("subject") or "(no subject)",
-                "subtitle": m.get("from") or "",
-                "badge": "system" if m.get("system") else "audience",
-                "uid": m.get("uid"),
-                "date": m.get("date") or "",
-            }
-        )
-
+    all_mail = {}
+    for m in recent:
+        all_mail[m.get("uid")] = m
+    for m in ((mail.get("unseenMsgs") or []) if mail.get("ok") else []):
+        all_mail.setdefault(m.get("uid"), m)
+    all_msgs = list(all_mail.values())
     issues = (gitea.get("open") or []) if gitea.get("ok") else []
-    issue_rows = []
-    for it in issues[:20]:
+    escal_open = (escal.get("open") or []) if escal.get("ok") else []
+    report_needs = [t for t in (report.get("needsFred") or []) if not re.search(r"\b(resolved|closed|done)\b", t, flags=re.I)] if report.get("ok") else []
+    for it in issues:
+        it["idleDays"] = _idle_days(it.get("updatedAt"))
+    stale_issues = sorted([it for it in issues if (it.get("idleDays") or 0) >= 7], key=lambda it: -(it.get("idleDays") or 0))
+    max_age = max([it.get("ageDays") or 0 for it in issues], default=0)
+    down = [p for p in probes if not p.get("ok")]
+    unseen_audience = [m for m in all_msgs if m.get("unseen") and not m.get("system")]
+    recent_unread_audience = [m for m in unseen_audience if (_idle_days(m.get("date")) or 99) <= 14]
+
+    # ---- Today: what needs a person ----------------------------------------
+    today_items = []
+    for e in escal_open:
+        today_items.append(_feed_item(
+            f"esc|{e.get('title')}", e.get("title") or "", f"escalation \u00b7 {e.get('status') or ''}", "warn", "Escalation",
+            facts=[("Status", e.get("status") or "")], body=e.get("detail") or "",
+            actions=[
+                ("What do I do?", f"Portavia escalation: {e.get('title')}. {e.get('status') or ''}. Tell me what I need to do and prepare what you can (do not send anything)."),
+                ("Draft the answer", f"Draft a reply for this Portavia escalation for my approval: {e.get('title')} \u2014 {e.get('detail') or ''}"),
+            ]))
+    for t in report_needs:
+        today_items.append(_feed_item(
+            f"rep|{t}", _short_text(t, 120), f"weekly report \u00b7 {report.get('file') or ''}", "warn", "Weekly ask", body=t,
+            actions=[
+                ("What do I need to do?", f"In the latest Portavia weekly report ({report.get('file')}), this needs Fred: {t}. Tell me exactly what to do and prepare what you can."),
+                ("Draft it", f"Draft what Fred should send or decide for this weekly-report ask: {t}"),
+            ]))
+    for m in recent_unread_audience:
+        today_items.append(_feed_item(
+            f"mail|{m.get('uid')}", m.get("subject") or "(no subject)", f"{m.get('from') or ''} \u00b7 {_ago(m.get('date'))} ago", "warn", "Mail",
+            facts=[("From", m.get("from") or ""), ("Received", _ago(m.get("date")) + " ago")],
+            body="Press the button to have Hermes read the message and draft a reply for your approval.",
+            actions=[("Read & draft reply", f"Read the Portavia support inbox message uid {m.get('uid')} from {m.get('from')} (subject: {m.get('subject')}) and draft a reply for my approval. Do not send it.")]))
+    for it in stale_issues[:5]:
+        today_items.append(_feed_item(
+            f"issue|{it.get('number')}", f"#{it.get('number')} {_short_text(it.get('title') or '', 110)}",
+            f"quiet {it.get('idleDays')}d \u00b7 opened {it.get('ageDays')}d \u00b7 {it.get('comments') or 0} comments",
+            "warn" if (it.get("idleDays") or 0) >= 14 else "muted", "Issue",
+            links=[("Open on Gitea", it.get("url") or "")],
+            actions=[("Triage it", f"Look at Gitea issue #{it.get('number')} in {gitea.get('repo')} ({it.get('url')}). It has been quiet for {it.get('idleDays')} days. Tell me what it needs and draft a comment or next step (do not post).")]))
+
+    # ---- Support: the inbox, audience mail first ---------------------------
+    def _mail_row(m):
+        badge = "unseen" if m.get("unseen") else ("system" if m.get("system") else "read")
+        return {
+            "title": m.get("subject") or "(no subject)",
+            "subtitle": " \u00b7 ".join(x for x in [m.get("from") or "", _ago(m.get("date")) + " ago"] if x),
+            "badge": badge,
+            "uid": m.get("uid"),
+            "date": m.get("date") or "",
+            "unseen": bool(m.get("unseen")),
+            "system": bool(m.get("system")),
+        }
+    msg_sorted = sorted(all_msgs, key=lambda m: str(m.get("date") or ""), reverse=True)
+    audience_rows = [_mail_row(m) for m in msg_sorted if not m.get("system")]
+    recent_sorted = sorted(recent, key=lambda m: str(m.get("date") or ""), reverse=True)
+    system_rows = [_mail_row(m) for m in recent_sorted if m.get("system")]
+
+    # ---- Product: open issues, stalest first -------------------------------
+    prod_sorted = sorted(issues, key=lambda it: (-(it.get("idleDays") or 0), -(it.get("ageDays") or 0)))
+    product_rows = []
+    for it in prod_sorted:
         bits = []
+        if it.get("idleDays") is not None:
+            bits.append(f"quiet {it['idleDays']}d")
         if it.get("ageDays") is not None:
             bits.append(f"opened {it['ageDays']}d ago")
         if it.get("comments"):
             bits.append(f"{it['comments']} comments")
         if it.get("labels"):
             bits.append(", ".join(it["labels"]))
-        issue_rows.append(
-            {
-                "title": f"#{it.get('number')} {it.get('title') or ''}".strip(),
-                "subtitle": " · ".join(bits),
-                "url": it.get("url") or "",
-            }
-        )
-
+        product_rows.append({
+            "title": f"#{it.get('number')} {it.get('title') or ''}".strip(),
+            "subtitle": " \u00b7 ".join(bits),
+            "badge": "stale" if (it.get("idleDays") or 0) >= 7 else "",
+            "url": it.get("url") or "",
+        })
     label_counts = {}
     for it in issues:
         labels = [str(l) for l in (it.get("labels") or []) if l] or ["unlabeled"]
         for lb in labels:
             label_counts[lb] = label_counts.get(lb, 0) + 1
-    issue_labels = [
-        {"label": k, "value": v}
-        for k, v in sorted(label_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:10]
+    issue_labels = [{"label": k, "value": v} for k, v in sorted(label_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:10]]
+
+    # ---- Weekly: report bullets as clickable cards -------------------------
+    thinking_items = [
+        _feed_item(f"think|{t}", _short_text(t, 110), "what people are thinking", "muted", "Audience", body=t,
+                   actions=[("Tell me more", f"From the Portavia weekly report (What people are thinking): {t}. Explain what this means for Portavia and what to do about it.")])
+        for t in (report.get("thinking") or [])
+    ]
+    objection_items = [
+        _feed_item(f"obj|{t}", _short_text(t, 110), "question or objection", "warn", "Objection", body=t,
+                   actions=[("How do I answer?", f"From the Portavia weekly report (Questions and objections): {t}. Draft an answer for Portavia.")])
+        for t in (report.get("objections") or [])
+    ]
+    opinion_items = [
+        _feed_item(f"op|{t}", _short_text(t, 110), "weekly recommendation", "muted", "Opinion", body=t,
+                   actions=[("Plan this", f"From the Portavia weekly report (Opinion): {t}. Tell me what this means for this week and draft concrete steps.")])
+        for t in (report.get("opinion") or [])
     ]
 
-    needs_rows = []
-    escal_open = (escal.get("open") or []) if escal.get("ok") else []
-    for e in escal_open:
-        needs_rows.append({"title": e.get("title") or "", "subtitle": f"escalation · {e.get('status') or ''}"})
-    report_needs = list(report.get("needsFred") or []) if report.get("ok") else []
-    for t in report_needs:
-        if re.search(r"\b(resolved|closed|done)\b", t, flags=re.I):
-            continue
-        needs_rows.append({"title": t, "subtitle": "weekly report"})
-
-    # report text block for markdown
     report_lines = []
     if report.get("ok"):
         report_lines.append(f"## {report.get('title') or report.get('file') or 'Weekly report'}")
         if metrics:
             bits = []
             for key, label in (
-                ("followers", "Followers"),
-                ("views", "Views"),
-                ("viewers", "Viewers"),
-                ("interactions", "Interactions"),
-                ("posts", "Posts"),
-                ("dms", "DMs"),
-                ("comments", "Comments"),
-                ("audienceEmails", "Audience mail"),
+                ("followers", "Followers"), ("views", "Views"), ("viewers", "Viewers"),
+                ("interactions", "Interactions"), ("posts", "Posts"), ("dms", "DMs"),
+                ("comments", "Comments"), ("audienceEmails", "Audience mail"),
             ):
                 if metrics.get(key) is not None:
                     val = metrics[key]
                     if key == "followers" and metrics.get("followersDelta"):
                         val = f"{val} (+{metrics['followersDelta']})"
                     bits.append(f"**{label}** {val}")
-            report_lines.append(" · ".join(bits))
-        if report.get("opinion"):
-            report_lines.append("")
-            report_lines.append("### Opinion")
-            report_lines.extend(f"- {o}" for o in report["opinion"][:4])
+            report_lines.append(" \u00b7 ".join(bits))
         if report.get("scheduled"):
             report_lines.append("")
             report_lines.append("### Scheduled")
-            sched = re.sub(r"^Scheduled[^:]*:\\s*", "", report["scheduled"], flags=re.I)
-            report_lines.append(sched)
+            report_lines.append(re.sub(r"^Scheduled[^:]*:\s*", "", report["scheduled"], flags=re.I))
         if report.get("file"):
             report_lines.append("")
             report_lines.append(f"*Report file: `{report['file']}`*")
     else:
         report_lines.append(report.get("error") or "No weekly report available on this instance.")
 
-    stats = []
+    # ---- Health signals (ok / watch / act) ---------------------------------
+    signals = []
+    if escal_open:
+        need_status = "act"
+    elif report_needs:
+        need_status = "watch"
+    else:
+        need_status = "ok"
+    signals.append({
+        "title": "Needs you",
+        "subtitle": (f"{len(escal_open)} open escalations \u00b7 {len(report_needs)} asks from the weekly report"
+                     if (escal_open or report_needs) else "nothing waiting on you"),
+        "badge": need_status, "tab": "today",
+    })
     if mail.get("ok"):
-        stats.append(
-            {
-                "label": "Support inbox",
-                "value": mail.get("inbox"),
-                "hint": f"{mail.get('unseen')} unseen · {mail.get('audience24h')} audience in 24h",
-                "tone": "default",
-            }
-        )
+        signals.append({
+            "title": "Support inbox",
+            "subtitle": f"{len(recent_unread_audience)} audience mail unread (14d) \u00b7 {mail.get('inbox')} in inbox \u00b7 {mail.get('audience24h')} in 24h \u00b7 {mail.get('signIns7d')} sign-ins 7d",
+            "badge": "watch" if recent_unread_audience else "ok", "tab": "support",
+        })
     else:
-        stats.append({"label": "Support inbox", "value": None, "hint": mail.get("error") or "not configured"})
+        signals.append({"title": "Support inbox", "subtitle": mail.get("error") or "mailbox not configured", "badge": "watch", "tab": "support"})
     if gitea.get("ok"):
-        stats.append({"label": "Open issues", "value": len(issues), "hint": gitea.get("repo") or "Gitea", "tone": "default"})
+        signals.append({
+            "title": "Product issues",
+            "subtitle": f"{len(issues)} open \u00b7 {len(stale_issues)} quiet over 7d \u00b7 oldest {max_age}d",
+            "badge": "watch" if stale_issues else "ok", "tab": "product",
+        })
     else:
-        stats.append({"label": "Open issues", "value": None, "hint": gitea.get("error") or "not configured"})
-    stats.append(
-        {
-            "label": "Needs Fred",
-            "value": len(needs_rows),
-            "hint": f"{len(escal_open)} open escalation{'s' if len(escal_open) != 1 else ''} · {len([t for t in report_needs if not re.search(r'resolved|closed|done', t, flags=re.I)])} from latest report",
-            "tone": "warn" if len(needs_rows) > 0 else "muted",
-        }
-    )
-    if report.get("ok") and metrics.get("views") is not None:
-        stats.append(
-            {
-                "label": "Weekly reach",
-                "value": f"{metrics.get('views')} views",
-                "hint": f"{metrics.get('followers')} followers" + (f" (+{metrics.get('followersDelta')})" if metrics.get("followersDelta") else "") + f" · {report.get('file') or ''}",
-                "tone": "accent",
-            }
-        )
+        signals.append({"title": "Product issues", "subtitle": gitea.get("error") or "not configured", "badge": "watch", "tab": "product"})
+    signals.append({
+        "title": "Uptime",
+        "subtitle": ("down: " + ", ".join(p.get("name") or "?" for p in down)) if down else "site and app both answer",
+        "badge": "act" if down else "ok", "tab": "product",
+    })
+    if report.get("ok"):
+        mtime = float(report.get("mtime") or 0)
+        age_d = int(max(0, (time.time() - mtime) // 86400)) if mtime else 0
+        wsub = f"{report.get('file') or 'report'} \u00b7 {metrics.get('views')} views \u00b7 {metrics.get('followers')} followers"
+        if metrics.get("followersDelta"):
+            wsub += f" (+{metrics['followersDelta']})"
+        if age_d >= 8:
+            wsub += f" \u00b7 {age_d}d old"
+        signals.append({"title": "Weekly report", "subtitle": wsub, "badge": "watch" if age_d >= 8 else "ok", "tab": "weekly"})
     else:
-        stats.append({"label": "Weekly reach", "value": None, "hint": report.get("error") or "no report yet"})
+        signals.append({"title": "Weekly report", "subtitle": report.get("error") or "no report yet", "badge": "watch", "tab": "weekly"})
+    errors = []
+    if mail.get("error"):
+        errors.append(f"mail: {mail['error']}")
+    if gitea.get("error"):
+        errors.append(f"gitea: {gitea['error']}")
+    if escal.get("error"):
+        errors.append(f"escalations: {escal['error']}")
+    if report.get("error"):
+        errors.append(f"report: {report['error']}")
+    if errors:
+        signals.append({"title": "Data sources", "subtitle": _short_text("; ".join(errors), 160), "badge": "watch"})
+
+    # ---- Top stats ----------------------------------------------------------
+    stats = [
+        {"label": "Needs you", "value": len(escal_open) + len(report_needs),
+         "hint": f"{len(escal_open)} escalations \u00b7 {len(report_needs)} report asks",
+         "tone": "warn" if (escal_open or report_needs) else "muted"},
+        {"label": "Support inbox", "value": len(recent_unread_audience) if mail.get("ok") else None,
+         "hint": ((f"{mail.get('inbox')} in inbox \u00b7 {mail.get('audience24h')} in 24h \u00b7 {mail.get('signIns7d')} sign-ins 7d") if mail.get("ok") else (mail.get("error") or "not configured")),
+         "tone": "warn" if recent_unread_audience else "default"},
+        {"label": "Open issues", "value": len(issues) if gitea.get("ok") else None,
+         "hint": (f"{len(stale_issues)} quiet over 7d \u00b7 oldest {max_age}d" if gitea.get("ok") else (gitea.get("error") or "not configured")),
+         "tone": "warn" if stale_issues else "default"},
+        {"label": "Uptime", "value": f"{len(probes) - len(down)}/{len(probes)}",
+         "hint": (", ".join(p.get("name") or "?" for p in down) + " down") if down else "site and app answer",
+         "tone": "danger" if down else "default"},
+        {"label": "Weekly reach", "value": f"{metrics.get('views')} views" if (report.get("ok") and metrics.get("views") is not None) else None,
+         "hint": (f"{metrics.get('followers')} followers" + (f" (+{metrics.get('followersDelta')})" if metrics.get("followersDelta") else "") + f" \u00b7 {report.get('file') or ''}") if report.get("ok") else (report.get("error") or "no report yet"),
+         "tone": "accent"},
+    ]
+
+    tab_counts = {"today": len(today_items), "support": len(recent_unread_audience), "product": len(stale_issues)}
 
     return {
         "ok": True,
@@ -745,11 +913,17 @@ def _overview_cli() -> dict:
         "report": {"ok": report.get("ok"), "file": report.get("file"), "title": report.get("title"), "metrics": metrics, "error": report.get("error")},
         "derived": {
             "stats": stats,
-            "mail_rows": mail_rows,
-            "issue_rows": issue_rows,
-        "issue_labels": issue_labels,
-            "needs_rows": needs_rows,
+            "signals_rows": signals,
+            "tab_counts": tab_counts,
+            "today_items": today_items,
+            "audience_rows": audience_rows,
+            "system_rows": system_rows,
+            "product_rows": product_rows,
+            "issue_labels": issue_labels,
             "report_text": "\n".join(report_lines),
+            "thinking_items": thinking_items,
+            "objection_items": objection_items,
+            "opinion_items": opinion_items,
         },
     }
 
