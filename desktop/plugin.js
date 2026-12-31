@@ -52,10 +52,15 @@ let refreshBoardNav = () => {}
 
 const cardStyle = {
   border: `1px solid ${C.stroke}`,
-  borderRadius: 10,
+  borderRadius: 12,
   background: C.softBg,
-  padding: '14px 16px'
+  padding: '16px 18px',
+  boxSizing: 'border-box'
 }
+
+// Layout wireframe: one spacing scale, one scroll height for section bodies.
+const SCROLL_MAX = { list: 340, table: 340, markdown: 320, links: 320 }
+const scrollCap = (section, kind) => Number(section && section.maxHeight) || SCROLL_MAX[kind] || 340
 
 function fmtAge(sec) {
   const s = Math.max(0, Number(sec) || 0)
@@ -251,33 +256,35 @@ function Markdown({ text, openExternal }) {
 function Stat({ label, value, hint, tone }) {
   const valueColor = TONE_COLORS[tone] || C.primary
   return jsxs('div', {
-    style: { ...cardStyle, flex: '1 1 170px', minWidth: 170, padding: '14px 16px' },
+    style: { ...cardStyle, height: '100%', minWidth: 0, padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 4 },
     children: [
-      jsx('div', { style: { fontSize: 10.5, fontWeight: 600, color: C.tertiary, textTransform: 'uppercase', letterSpacing: '0.07em' }, children: label }),
-      jsx('div', { style: { fontSize: 26, fontWeight: 650, color: valueColor, lineHeight: 1.15, marginTop: 6, letterSpacing: '-0.02em', fontVariantNumeric: 'tabular-nums' }, children: value }),
-      hint ? jsx('div', { style: { fontSize: 11.5, color: C.tertiary, marginTop: 4, lineHeight: 1.4 }, children: hint }) : null
+      jsx('div', { style: { fontSize: 10.5, fontWeight: 600, color: C.tertiary, textTransform: 'uppercase', letterSpacing: '0.07em', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }, children: label }),
+      jsx('div', { style: { fontSize: 24, fontWeight: 650, color: valueColor, lineHeight: 1.2, letterSpacing: '-0.02em', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }, children: value }),
+      hint
+        ? jsx('div', { style: { fontSize: 11.5, color: C.tertiary, lineHeight: 1.35, overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', minHeight: 16 }, children: hint })
+        : jsx('div', { style: { minHeight: 16 } })
     ]
   })
 }
 
 function Card({ title, subtitle, icon, right, children }) {
   return jsxs('div', {
-    style: { ...cardStyle, display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0, padding: '16px 18px' },
+    style: { ...cardStyle, height: '100%', display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 },
     children: [
       jsxs('div', {
-        style: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 },
+        style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, minHeight: 30, flex: '0 0 auto' },
         children: [
           jsxs('div', { style: { display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }, children: [
             icon ? jsx(Codicon, { key: 'ic', name: icon, size: 13, style: { color: C.tertiary, flex: '0 0 auto' } }) : null,
             jsxs('div', { style: { minWidth: 0 }, children: [
-              jsx('div', { style: { fontSize: 11, fontWeight: 600, color: C.secondary, textTransform: 'uppercase', letterSpacing: '0.07em' }, children: title }),
-              subtitle ? jsx('div', { style: { fontSize: 11.5, color: C.tertiary, marginTop: 2 }, children: subtitle }) : null
+              jsx('div', { style: { fontSize: 11, fontWeight: 600, color: C.secondary, textTransform: 'uppercase', letterSpacing: '0.07em', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }, children: title }),
+              subtitle ? jsx('div', { style: { fontSize: 11.5, color: C.tertiary, marginTop: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }, children: subtitle }) : null
             ] })
           ] }),
           right || null
         ]
       }),
-      children
+      jsx('div', { style: { flex: '1 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column', minWidth: 0 }, children })
     ]
   })
 }
@@ -353,7 +360,7 @@ function ListSection({ section, src, openExternal, onOpenDetail }) {
   const subParts = Array.isArray(map.subtitle) ? map.subtitle : map.subtitle ? [map.subtitle] : []
   const variants = map.badgeVariants || {}
   return jsx('div', {
-    style: { display: 'flex', flexDirection: 'column' },
+    style: { display: 'flex', flexDirection: 'column', maxHeight: scrollCap(section, 'list'), overflowY: 'auto', paddingRight: 4, marginRight: -4 },
     children: rows.slice(0, limit).map((row, i) => {
       const title = display(pick(row, map.title || 'title'))
       const subtitle = subParts
@@ -427,7 +434,7 @@ function TableSection({ section, src }) {
   if (rows.length === 0) return emptyNote(section.empty || 'Nothing to show.')
   const limit = Number(section.limit) || 25
   return jsx('div', {
-    style: { overflowX: 'auto' },
+    style: { overflow: 'auto', maxHeight: scrollCap(section, 'table'), paddingRight: 4, marginRight: -4 },
     children: jsxs('table', {
       style: { borderCollapse: 'collapse', fontSize: 12.5, width: '100%' },
       children: [
@@ -483,7 +490,7 @@ function MarkdownSection({ section, src, openExternal }) {
   const limit = Number(section.maxChars) || 12000
   if (text.length > limit) text = `${text.slice(0, limit)}\n…`
   return jsx('div', {
-    style: { overflowY: 'auto', maxHeight: section.maxHeight ? Number(section.maxHeight) : undefined, paddingRight: 4 },
+    style: { overflowY: 'auto', maxHeight: scrollCap(section, 'markdown'), paddingRight: 4, marginRight: -4 },
     children: jsx(Markdown, { text: text || '', openExternal })
   })
 }
@@ -499,7 +506,7 @@ function LinksSection({ section, src, openExternal }) {
     return err ? errorNote(err) : emptyNote('No links.')
   }
   return jsx('div', {
-    style: { display: 'flex', flexDirection: 'column' },
+    style: { display: 'flex', flexDirection: 'column', maxHeight: scrollCap(section, 'links'), overflowY: 'auto', paddingRight: 4, marginRight: -4 },
     children: items.map((it, i) =>
       jsx(HoverRow, {
         onActivate: () => openExternal(it.url),
@@ -720,9 +727,13 @@ function ChartSection({ section, src }) {
   const cfg = section.chart || {}
   const kind = String(cfg.kind || 'bar').toLowerCase()
   const unit = cfg.unit || ''
-  if (kind === 'donut') return jsx(DonutChart, { rows, unit, colors: cfg.colors })
-  if (kind === 'line') return jsx(LineChart, { rows, unit, height: Number(cfg.height) || 200 })
-  return jsx(BarChart, { rows, unit, height: Number(cfg.height) || 200 })
+  const chart =
+    kind === 'donut'
+      ? jsx(DonutChart, { rows, unit, colors: cfg.colors })
+      : kind === 'line'
+        ? jsx(LineChart, { rows, unit, height: Number(cfg.height) || 200 })
+        : jsx(BarChart, { rows, unit, height: Number(cfg.height) || 200 })
+  return jsx('div', { style: { flex: '1 1 auto', minHeight: 0, display: 'flex', alignItems: 'center', width: '100%' }, children: chart })
 }
 
 function SectionBody({ section, src, openExternal, onOpenDetail }) {
@@ -943,7 +954,7 @@ function BoardPage({ rest, openExternal, boardId }) {
   })
 
   if (loading) {
-    return jsxs('div', { style: { height: '100%', overflowY: 'auto', padding: '22px 28px 36px' }, children: [
+    return jsxs('div', { style: { height: '100%', overflowY: 'auto', padding: '24px 28px 40px' }, children: [
       header,
       jsxs('div', { style: { display: 'flex', gap: 12, flexWrap: 'wrap', marginBottom: 14 }, children: [
         jsx(Skeleton, { style: { flex: '1 1 160px', height: 84, borderRadius: 10 } }),
@@ -957,7 +968,7 @@ function BoardPage({ rest, openExternal, boardId }) {
     ] })
   }
 
-  return jsxs('div', { style: { height: '100%', overflowY: 'auto', padding: '22px 28px 36px' }, children: [
+  return jsxs('div', { style: { height: '100%', overflowY: 'auto', padding: '24px 28px 40px' }, children: [
     header,
     !ok
       ? jsxs('div', {
@@ -974,7 +985,7 @@ function BoardPage({ rest, openExternal, boardId }) {
       : null,
     ok && stats.length > 0
       ? jsx('div', {
-          style: { display: 'flex', gap: 12, flexWrap: 'wrap', marginBottom: 16 },
+          style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(165px, 1fr))', gap: 12, marginBottom: 16, alignItems: 'stretch' },
           children: stats.map((s, i) => {
             const src = s.source ? sources[s.source] : null
             const value = s.value !== undefined ? s.value : src && src.ok ? pick(src.data, s.path) : undefined
@@ -996,13 +1007,13 @@ function BoardPage({ rest, openExternal, boardId }) {
       : null,
     ok && sections.length > 0
       ? jsx('div', {
-          style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(380px, 1fr))', gap: 16 },
+          style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 400px), 1fr))', gap: 16, alignItems: 'stretch' },
           children: sections.map((section, i) => {
             const src = section.source ? sources[section.source] : null
             const wide = section.wide === true || String(section.type || '').toLowerCase() === 'table'
             return jsx(
               'div',
-              { style: wide ? { gridColumn: '1 / -1' } : undefined, children: jsx(Card, {
+              { style: wide ? { gridColumn: '1 / -1', minWidth: 0 } : { minWidth: 0 }, children: jsx(Card, {
                 title: section.title || section.source || `Section ${i + 1}`,
                 subtitle: section.subtitle || undefined,
                 icon: section.icon || undefined,
@@ -1287,7 +1298,7 @@ function BoardsIndexPage({ rest, openExternal }) {
   ] })
 
   if (loading) {
-    return jsxs('div', { style: { height: '100%', overflowY: 'auto', padding: '22px 28px 36px' }, children: [
+    return jsxs('div', { style: { height: '100%', overflowY: 'auto', padding: '24px 28px 40px' }, children: [
       header,
       jsxs('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 14 }, children: [
         jsx(Skeleton, { style: { height: 96, borderRadius: 10 } }),
@@ -1296,7 +1307,7 @@ function BoardsIndexPage({ rest, openExternal }) {
     ] })
   }
 
-  return jsxs('div', { style: { height: '100%', overflowY: 'auto', padding: '22px 28px 36px' }, children: [
+  return jsxs('div', { style: { height: '100%', overflowY: 'auto', padding: '24px 28px 40px' }, children: [
     header,
     list.length === 0
       ? jsxs('div', { style: { ...cardStyle, fontSize: 13, color: C.secondary, display: 'flex', flexDirection: 'column', gap: 6 }, children: [
@@ -1307,16 +1318,16 @@ function BoardsIndexPage({ rest, openExternal }) {
             : null
         ] })
       : jsx('div', {
-          style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 14 },
+          style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 14, alignItems: 'stretch' },
           children: list.map(b => jsx(HoverRow, {
             onActivate: () => host.navigate(`/boards/${b.id}`),
-            style: { ...cardStyle, flexDirection: 'column', alignItems: 'flex-start', gap: 6, padding: '14px 16px' },
+            style: { ...cardStyle, height: '100%', width: '100%', flexDirection: 'column', alignItems: 'stretch', gap: 8, padding: '16px 18px' },
             children: hover => jsxs('div', { style: { display: 'flex', alignItems: 'flex-start', gap: 10, width: '100%' }, children: [
               jsx('div', { style: { width: 30, height: 30, borderRadius: 8, display: 'grid', placeItems: 'center', background: C.softBg, border: `1px solid ${C.stroke}`, color: hover ? C.accent : C.secondary }, children: jsx(Codicon, { name: b.icon || 'dashboard', size: 16 }) }),
-              jsxs('div', { style: { flex: '1 1 auto', minWidth: 0 }, children: [
-                jsx('div', { style: { fontSize: 13, fontWeight: 600, color: hover ? C.accent : C.primary }, children: b.title }),
-                jsx('div', { style: { fontSize: 11, color: C.tertiary, marginTop: 2 }, children: b.description || b.id }),
-                jsxs('div', { style: { display: 'flex', gap: 6, marginTop: 8 }, children: [
+              jsxs('div', { style: { flex: '1 1 auto', minWidth: 0, display: 'flex', flexDirection: 'column' }, children: [
+                jsx('div', { style: { fontSize: 13.5, fontWeight: 600, color: hover ? C.accent : C.primary, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }, children: b.title }),
+                jsx('div', { style: { fontSize: 11.5, color: C.tertiary, marginTop: 2, lineHeight: 1.4, overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', minHeight: 30 }, children: b.description || b.id }),
+                jsxs('div', { style: { display: 'flex', gap: 6, marginTop: 'auto', paddingTop: 8 }, children: [
                   jsx(Button, {
                     variant: 'secondary',
                     size: 'xs',

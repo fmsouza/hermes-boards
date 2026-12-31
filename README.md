@@ -234,8 +234,15 @@ messages (`examples/boards/cron-jobs.json` + `examples/providers/cron_jobs.py`):
 ## Styling & typography options
 
 Boards are rendered with a typographic scale (page title, uppercase section labels,
-tabular numerals in stats, body text, captions) and every section type has a
-designed layout. Options you can set in the JSON:
+tabular numerals in stats, body text, captions) and a fixed layout wireframe:
+24px page padding, one 16px grid gap, uniform 12px-radius cards that stretch to
+equal heights per row (CSS grid `align-items: stretch` + `height: 100%`), a
+consistent card header row (icon + uppercase label + optional subtitle, right
+badge), and every card body capped to a scroller (`maxHeight` per section, or
+340px lists/tables, 320px markdown/links) so long content never blows up a card.
+Stats sit in an auto-fit grid of equal cards with 2-line hint clamping; charts
+centre vertically in their card; the Boards index uses equal-height cards with
+actions pinned to the bottom. Options you can set in the JSON:
 
 - `markdown` sections render real markdown: `#`–`####` headings, `**bold**`,
   `*italic*`, `` `code` ``, bullet and numbered lists, fenced code blocks,
