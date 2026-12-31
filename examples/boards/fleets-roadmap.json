@@ -1,7 +1,7 @@
 {
   "id": "fleets-roadmap",
   "title": "Fleets Roadmap",
-  "description": "development progress \u2014 initiatives, epics, work in flight and stalls in gaialab/fleets",
+  "description": "project health \u2014 actionable signals, work in flight and roadmap progress in gaialab/fleets",
   "icon": "rocket",
   "order": 40,
   "refreshSeconds": 120,
@@ -34,192 +34,121 @@
       "onDemand": true
     }
   },
+  "tabs": [
+    {"id": "health", "label": "Health", "source": "overview"},
+    {"id": "needs", "label": "Needs you", "source": "overview", "countPath": "derived.tab_counts.needs"},
+    {"id": "flight", "label": "In flight", "source": "overview", "countPath": "derived.tab_counts.flight"},
+    {"id": "roadmap", "label": "Roadmap", "source": "overview", "countPath": "derived.tab_counts.roadmap"}
+  ],
   "stats": [
-    {
-      "label": "Open issues",
-      "source": "overview",
-      "path": "derived.stats.0.value",
-      "hintSource": "overview",
-      "hintPath": "derived.stats.0.hint",
-      "tonePath": "derived.stats.0.tone"
-    },
-    {
-      "label": "In flight",
-      "source": "overview",
-      "path": "derived.stats.1.value",
-      "hintSource": "overview",
-      "hintPath": "derived.stats.1.hint",
-      "tonePath": "derived.stats.1.tone"
-    },
-    {
-      "label": "Stalled",
-      "source": "overview",
-      "path": "derived.stats.2.value",
-      "hintSource": "overview",
-      "hintPath": "derived.stats.2.hint",
-      "tonePath": "derived.stats.2.tone"
-    },
-    {
-      "label": "Needs you",
-      "source": "overview",
-      "path": "derived.stats.3.value",
-      "hintSource": "overview",
-      "hintPath": "derived.stats.3.hint",
-      "tonePath": "derived.stats.3.tone"
-    },
-    {
-      "label": "Closed \u00b7 7d",
-      "source": "overview",
-      "path": "derived.stats.4.value",
-      "hintSource": "overview",
-      "hintPath": "derived.stats.4.hint",
-      "tonePath": "derived.stats.4.tone"
-    }
+    {"label": "Needs you", "source": "overview", "path": "derived.stats.0.value",
+     "hintSource": "overview", "hintPath": "derived.stats.0.hint", "tonePath": "derived.stats.0.tone", "tab": "needs"},
+    {"label": "Stalled", "source": "overview", "path": "derived.stats.1.value",
+     "hintSource": "overview", "hintPath": "derived.stats.1.hint", "tonePath": "derived.stats.1.tone", "tab": "flight"},
+    {"label": "In flight", "source": "overview", "path": "derived.stats.2.value",
+     "hintSource": "overview", "hintPath": "derived.stats.2.hint", "tonePath": "derived.stats.2.tone", "tab": "flight"},
+    {"label": "Open", "source": "overview", "path": "derived.stats.3.value",
+     "hintSource": "overview", "hintPath": "derived.stats.3.hint", "tonePath": "derived.stats.3.tone", "tab": "health"},
+    {"label": "Closed \u00b7 7d", "source": "overview", "path": "derived.stats.4.value",
+     "hintSource": "overview", "hintPath": "derived.stats.4.hint", "tonePath": "derived.stats.4.tone", "tab": "health"},
+    {"label": "Epics overdue", "source": "overview", "path": "derived.stats.5.value",
+     "hintSource": "overview", "hintPath": "derived.stats.5.hint", "tonePath": "derived.stats.5.tone", "tab": "roadmap"}
   ],
   "sections": [
     {
-      "title": "Pulse",
-      "subtitle": "is the agent line moving?",
+      "tab": "health",
+      "title": "Health signals",
+      "subtitle": "what needs attention and the numbers behind it",
       "icon": "pulse",
-      "type": "markdown",
-      "source": "overview",
-      "path": "derived.pulse_text",
-      "wide": true,
-      "maxHeight": 300,
-      "maxChars": 4000
-    },
-    {
-      "title": "Initiatives",
-      "subtitle": "progress per initiative \u2014 click for detail",
-      "icon": "layers",
       "type": "list",
       "source": "overview",
-      "path": "derived.initiative_rows",
+      "path": "derived.signals_rows",
+      "wide": true,
       "item": {
         "title": "title",
         "subtitle": "subtitle",
         "badge": "badge",
-        "detail": {
-          "source": "initiative",
-          "param": "name",
-          "valuePath": "name"
-        }
-      }
+        "badgeVariants": {"ok": "success", "watch": "warn", "act": "destructive"}
+      },
+      "empty": "No signals."
     },
     {
-      "title": "Active pipeline",
-      "subtitle": "open work by stage",
-      "icon": "graph",
-      "type": "chart",
-      "source": "overview",
-      "path": "derived.stage_chart",
-      "chart": {
-        "kind": "bar",
-        "unit": ""
-      }
-    },
-    {
-      "title": "Velocity",
+      "tab": "health",
+      "title": "Throughput",
       "subtitle": "issues closed per day \u00b7 last 14 days",
       "icon": "graph",
       "type": "chart",
       "source": "overview",
       "path": "derived.velocity_rows",
-      "chart": {
-        "kind": "bar",
-        "unit": ""
-      }
+      "chart": {"kind": "bar", "unit": ""}
     },
     {
-      "title": "Stages",
-      "subtitle": "active tickets per stage \u2014 oldest idle and stalls",
-      "icon": "list-ordered",
-      "type": "table",
+      "tab": "health",
+      "title": "Open by priority",
+      "subtitle": "all open tickets \u2014 the shape of the backlog",
+      "icon": "graph",
+      "type": "chart",
       "source": "overview",
-      "path": "derived.stage_rows",
-      "columns": [
-        {
-          "key": "stage",
-          "label": "Stage"
-        },
-        {
-          "key": "meaning",
-          "label": "Meaning"
-        },
-        {
-          "key": "open",
-          "label": "Open",
-          "align": "right"
-        },
-        {
-          "key": "stalled",
-          "label": "Stalled",
-          "align": "right"
-        },
-        {
-          "key": "oldest",
-          "label": "Oldest idle",
-          "align": "right"
-        }
+      "path": "derived.priority_chart",
+      "chart": {"kind": "donut"}
+    },
+    {
+      "tab": "health",
+      "title": "Links",
+      "subtitle": "Gitea and wiki",
+      "icon": "link-external",
+      "type": "links",
+      "items": [
+        {"label": "Fleets issues", "url": "https://gitea.gaialab.space/gaialab/fleets/issues", "description": "all open tickets"},
+        {"label": "Fleets line board", "url": "https://gitea.gaialab.space/gaialab/fleets/projects/6", "description": "the Gitea project board"},
+        {"label": "Epics / milestones", "url": "https://gitea.gaialab.space/gaialab/fleets/milestones", "description": "roadmap milestones"},
+        {"label": "Roadmap wiki", "url": "https://gitea.gaialab.space/gaialab/fleets/wiki/Roadmap", "description": "delivery roadmap and gates"}
       ]
     },
     {
-      "title": "Roadmap \u2014 epics",
-      "subtitle": "milestones in flight, biggest first \u2014 click for detail",
-      "icon": "map",
+      "tab": "needs",
+      "title": "Gates",
+      "subtitle": "parked at a human gate \u2014 click for detail",
+      "icon": "shield",
       "type": "list",
       "source": "overview",
-      "path": "derived.epic_rows",
-      "wide": true,
+      "path": "derived.gates_rows",
       "item": {
         "title": "title",
         "subtitle": "subtitle",
         "badge": "badge",
-        "detail": {
-          "source": "epic",
-          "param": "id",
-          "valuePath": "id"
-        }
-      }
-    },
-    {
-      "title": "Needs you",
-      "subtitle": "blocked tickets and gates waiting on a person",
-      "icon": "warning",
-      "type": "list",
-      "source": "overview",
-      "path": "derived.needs_rows",
-      "wide": true,
-      "limit": 40,
-      "item": {
-        "title": "title",
-        "subtitle": "subtitle",
-        "badge": "badge",
-        "badgeVariants": {
-          "blocked": "destructive",
-          "gate-1": "warn",
-          "gate-2": "warn",
-          "gate-3": "warn",
-          "gate-4": "warn"
-        },
-        "detail": {
-          "source": "issue",
-          "params": {
-            "repo": "repo",
-            "number": "number"
-          }
-        }
+        "badgeVariants": {"gate-1": "warn", "gate-2": "warn", "gate-3": "warn", "gate-4": "warn"},
+        "detail": {"source": "issue", "params": {"repo": "repo", "number": "number"}}
       },
-      "empty": "Nothing blocked and no gates waiting on you."
+      "empty": "No gates waiting on you."
     },
     {
-      "title": "Stalled / taking too long",
+      "tab": "needs",
+      "title": "Blocked",
+      "subtitle": "blocked tickets needing a decision",
+      "icon": "circle-slash",
+      "type": "list",
+      "source": "overview",
+      "path": "derived.blocked_rows",
+      "item": {
+        "title": "title",
+        "subtitle": "subtitle",
+        "badge": "badge",
+        "badgeVariants": {"blocked": "destructive"},
+        "detail": {"source": "issue", "params": {"repo": "repo", "number": "number"}}
+      },
+      "empty": "No blocked tickets."
+    },
+    {
+      "tab": "flight",
+      "title": "Stalled \u2014 rescue",
       "subtitle": "agent work with no update past the 2h restart threshold",
-      "icon": "clock",
+      "icon": "warning",
       "type": "list",
       "source": "overview",
       "path": "derived.stalled_rows",
       "wide": true,
+      "limit": 40,
       "item": {
         "title": "title",
         "subtitle": "subtitle",
@@ -236,23 +165,18 @@
           "releasing": "warn",
           "queued": "muted"
         },
-        "detail": {
-          "source": "issue",
-          "params": {
-            "repo": "repo",
-            "number": "number"
-          }
-        }
+        "detail": {"source": "issue", "params": {"repo": "repo", "number": "number"}}
       },
       "empty": "No stalled agent work."
     },
     {
+      "tab": "flight",
       "title": "In flight",
-      "subtitle": "agent-driven tickets and queued work \u2014 click for detail",
+      "subtitle": "agent-driven and queued work that is moving \u2014 click for detail",
       "icon": "play",
       "type": "list",
       "source": "overview",
-      "path": "derived.flight_rows",
+      "path": "derived.moving_rows",
       "wide": true,
       "limit": 40,
       "item": {
@@ -271,19 +195,31 @@
           "releasing": "warn",
           "queued": "muted"
         },
-        "detail": {
-          "source": "issue",
-          "params": {
-            "repo": "repo",
-            "number": "number"
-          }
-        }
+        "detail": {"source": "issue", "params": {"repo": "repo", "number": "number"}}
       },
-      "empty": "No agent-driven tickets in flight."
+      "empty": "No agent-driven tickets moving."
     },
     {
+      "tab": "flight",
+      "title": "Pipeline",
+      "subtitle": "open tickets per stage \u2014 count, stalls and oldest idle",
+      "icon": "list-ordered",
+      "type": "table",
+      "source": "overview",
+      "path": "derived.stage_rows",
+      "wide": true,
+      "columns": [
+        {"key": "stage", "label": "Stage"},
+        {"key": "meaning", "label": "Meaning"},
+        {"key": "open", "label": "Open", "align": "right"},
+        {"key": "stalled", "label": "Stalled", "align": "right"},
+        {"key": "oldest", "label": "Oldest idle", "align": "right"}
+      ]
+    },
+    {
+      "tab": "flight",
       "title": "Open pull requests",
-      "subtitle": "agent PRs waiting to merge \u2014 click to open",
+      "subtitle": "waiting to merge \u2014 click to open on Gitea",
       "icon": "git-pull-request",
       "type": "list",
       "source": "overview",
@@ -294,104 +230,43 @@
         "title": "title",
         "subtitle": "subtitle",
         "badge": "badge",
-        "badgeVariants": {
-          "PR": "default"
-        },
+        "badgeVariants": {"PR": "default", "stale": "warn"},
         "url": "url"
       },
       "empty": "No open pull requests."
     },
     {
-      "title": "Recently closed",
-      "subtitle": "last 12 issues closed",
-      "icon": "check",
+      "tab": "roadmap",
+      "title": "Initiatives",
+      "subtitle": "progress per initiative \u2014 click for detail",
+      "icon": "layers",
       "type": "list",
       "source": "overview",
-      "path": "derived.closed_rows",
+      "path": "derived.initiative_rows",
       "wide": true,
-      "limit": 12,
       "item": {
         "title": "title",
         "subtitle": "subtitle",
         "badge": "badge",
-        "badgeVariants": {
-          "bug": "muted",
-          "task": "muted",
-          "security": "warn",
-          "request": "default",
-          "spike": "muted"
-        },
-        "detail": {
-          "source": "issue",
-          "params": {
-            "repo": "repo",
-            "number": "number"
-          }
-        }
+        "detail": {"source": "initiative", "param": "name", "valuePath": "name"}
       }
     },
     {
-      "title": "Agent line issues",
-      "subtitle": "the factory's own open issues in gaialab/company",
-      "icon": "tools",
+      "tab": "roadmap",
+      "title": "Epics",
+      "subtitle": "milestones in flight, most overdue first \u2014 click for detail",
+      "icon": "milestone",
       "type": "list",
       "source": "overview",
-      "path": "derived.company_rows",
+      "path": "derived.epic_rows",
       "wide": true,
-      "limit": 14,
+      "limit": 30,
       "item": {
         "title": "title",
         "subtitle": "subtitle",
         "badge": "badge",
-        "badgeVariants": {
-          "urgent": "destructive",
-          "critical": "destructive",
-          "high": "warn",
-          "medium": "default",
-          "low": "muted",
-          "open": "outline"
-        },
-        "detail": {
-          "source": "issue",
-          "params": {
-            "repo": "repo",
-            "number": "number"
-          }
-        }
+        "detail": {"source": "epic", "param": "id", "valuePath": "id"}
       }
-    },
-    {
-      "title": "Links",
-      "subtitle": "Gitea and wiki",
-      "icon": "link-external",
-      "type": "links",
-      "items": [
-        {
-          "label": "Fleets issues",
-          "url": "https://gitea.gaialab.space/gaialab/fleets/issues",
-          "description": "all open tickets"
-        },
-        {
-          "label": "Fleets line board",
-          "url": "https://gitea.gaialab.space/gaialab/fleets/projects/6",
-          "description": "the Gitea project board"
-        },
-        {
-          "label": "Epics / milestones",
-          "url": "https://gitea.gaialab.space/gaialab/fleets/milestones",
-          "description": "roadmap milestones"
-        },
-        {
-          "label": "Roadmap wiki",
-          "url": "https://gitea.gaialab.space/gaialab/fleets/wiki/Roadmap",
-          "description": "delivery roadmap and gates"
-        },
-        {
-          "label": "Company repo",
-          "url": "https://gitea.gaialab.space/gaialab/company/issues",
-          "description": "agent-line issues"
-        }
-      ]
     }
   ]
 }

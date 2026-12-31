@@ -34,7 +34,7 @@ UA = "Mozilla/5.0 Hermes Board"
 REPO_DEFAULT = "gaialab/fleets"
 COMPANY_REPO = "gaialab/company"
 WEB_DEFAULT = "https://gitea.gaialab.space"
-SNAPSHOT_VERSION = 3
+SNAPSHOT_VERSION = 4
 
 OPEN_TTL = int(os.environ.get("FLEETS_BOARD_OPEN_TTL", "120"))
 CLOSED_TTL = int(os.environ.get("FLEETS_BOARD_CLOSED_TTL", "600"))
@@ -146,6 +146,15 @@ def _fmt(sec: float) -> str:
     if sec < 48 * 3600:
         return f"{sec // 3600}h"
     return f"{sec // 86400}d"
+
+
+def _median(xs: list[float]) -> float:
+    xs = sorted(xs)
+    n = len(xs)
+    if not n:
+        return 0.0
+    m = n // 2
+    return xs[m] if n % 2 else (xs[m - 1] + xs[m]) / 2.0
 
 
 def _short(text: str, limit: int) -> str:
@@ -691,6 +700,15 @@ def _derive(snap: dict) -> dict:
             sub += f" · {blk} blocked"
         if gates_n:
             sub += f" · {gates_n} at gates"
+        due_raw = (m.get("due_on") or "")[:10]
+        due_day = _parse(due_raw)
+        if due_day:
+            due_day = due_day.replace(tzinfo=timezone.utc)
+        due = due_raw if due_day else ""
+        overdue_d = max(0, (now.date() - due_day.date()).days) if due_day else 0
+        if due_day:
+            due_lbl = f"{due_day.day} {due_day.strftime('%b')}"
+            sub += f" · due {due_lbl}" + (f" · {overdue_d}d late" if overdue_d else "")
         epic_rows.append({
             "id": m.get("id"),
             "title": m.get("title") or "",
@@ -700,8 +718,10 @@ def _derive(snap: dict) -> dict:
             "closed": cl,
             "pct": pct,
             "blocked": blk,
+            "due": due,
+            "overdue": overdue_d,
         })
-    epic_rows.sort(key=lambda e: (-e["open"], e["pct"]))
+    epic_rows.sort(key=lambda e: (-e["overdue"], -e["open"], e["pct"]))
 
     # ── pipeline stages
     stage_rows = []
@@ -755,7 +775,10 @@ def _derive(snap: dict) -> dict:
 
     # ── open pull requests
     pr_rows = []
-    for p in sorted(pulls, key=lambda x: x.get("updated_at") or "", reverse=True)[:16]:
+    pr_stale = 0
+    pr_older_1d = 0
+    pr_oldest_days = 0.0
+    for p in sorted(pulls, key=lambda x: x.get("updated_at") or "", reverse=True)[:30]:
         body = p.get("body") or ""
         m = re.search(r"(?:Fixes|Closes|Resolves)\s+#(\d+)", body, re.I)
         issue_no = m.group(1) if m else ""
@@ -764,14 +787,181 @@ def _derive(snap: dict) -> dict:
             if bm:
                 issue_no = bm.group(1)
         ref = f"for #{issue_no}" if issue_no else (p.get("branch") or "")
-        sub = f"#{p['number']} · {ref} · updated {_fmt(_age_sec(p.get('updated_at'), now))} ago"
+        open_s = _age_sec(p.get("created_at"), now)
+        idle_s = _age_sec(p.get("updated_at"), now)
+        pr_oldest_days = max(pr_oldest_days, open_s / 86400.0)
+        if open_s >= 86400:
+            pr_older_1d += 1
+        stale = idle_s >= 86400
+        if stale:
+            pr_stale += 1
+        sub = f"#{p['number']} · {ref} · open {_fmt(open_s)} · updated {_fmt(idle_s)} ago"
         pr_rows.append({
             "number": p.get("number"),
             "title": p.get("title") or "",
             "subtitle": sub,
-            "badge": "PR",
+            "badge": "stale" if stale else "PR",
             "url": p.get("url") or "",
         })
+
+    # ── project health: flow, backlog, gates, PRs, epics
+    def _flow_count(recs, field, lo_days, hi_days):
+        n = 0
+        for r in recs:
+            dt = _parse(r.get(field))
+            if dt and lo_days <= (now - dt).total_seconds() / 86400.0 < hi_days:
+                n += 1
+        return n
+
+    all_recs = open_recs + closed_recs
+    created7 = _flow_count(all_recs, "created_at", 0, 7)
+    created_prev7 = _flow_count(all_recs, "created_at", 7, 14)
+    closed_prev7 = _flow_count(closed_recs, "closed_at", 7, 14)
+    net7 = created7 - closed7
+
+    def _lead_median(lo_days, hi_days):
+        vals = []
+        for r in closed_recs:
+            ca, cr = _parse(r.get("closed_at")), _parse(r.get("created_at"))
+            if not ca or not cr:
+                continue
+            age_d = (now - ca).total_seconds() / 86400.0
+            if lo_days <= age_d < hi_days:
+                vals.append(max(0.0, (ca - cr).total_seconds() / 86400.0))
+        return _median(vals)
+
+    lead7 = _lead_median(0, 7)
+    lead_prev7 = _lead_median(7, 14)
+
+    high_backlog = [r for r in open_recs if r.get("state") == "backlog" and r.get("priority") in ("urgent", "high")]
+    urgent_backlog = sum(1 for r in high_backlog if r.get("priority") == "urgent")
+
+    gate_oldest = 0.0
+    for r in gates:
+        since, _actor = gate_wait(r)
+        gate_oldest = max(gate_oldest, _age_sec(since, now))
+    blocked_oldest = max((_age_sec(r.get("updated_at"), now) for r in blocked), default=0.0)
+    attention_oldest = max(gate_oldest, blocked_oldest)
+
+    overdue_epics = [e for e in epic_rows if e.get("overdue")]
+    worst_overdue = max((e["overdue"] for e in epic_rows), default=0)
+
+    stalled_nums = {r["number"] for r in stalled}
+    moving_rows = [row for row in flight_rows if row["number"] not in stalled_nums]
+    gates_rows = [row for row in needs_rows if row["state"] in GATE_STATES]
+    blocked_rows = [row for row in needs_rows if row["state"] == "blocked"]
+
+    prio_chart = []
+    for key, label in (("urgent", "Urgent"), ("high", "High"), ("medium", "Medium"), ("low", "Low"), ("", "No priority")):
+        n = sum(1 for r in open_recs if (r.get("priority") or "") == key)
+        if n:
+            prio_chart.append({"label": label, "value": n})
+
+    # ── health signals (ok / watch / act)
+    vel7 = closed7 / 7.0
+    vel_prev7 = closed_prev7 / 7.0
+    if closed7 == 0:
+        vel_status = "act"
+    elif vel_prev7 and vel7 < vel_prev7 * 0.8:
+        vel_status = "watch"
+    else:
+        vel_status = "ok"
+    vel_reading = f"{closed7} closed in 7d · {vel7:.0f}/day"
+    if closed_prev7:
+        vel_reading += f" (prior week {vel_prev7:.0f}/day)"
+
+    signals = []
+    n_needs = len(gates) + len(blocked)
+    if n_needs == 0:
+        need_status = "ok"
+    elif attention_oldest >= 14 * 86400:
+        need_status = "act"
+    else:
+        need_status = "watch"
+    signals.append({
+        "title": "Needs you",
+        "subtitle": (f"{len(gates)} gates · {len(blocked)} blocked · oldest waiting {_fmt(attention_oldest)}"
+                     if n_needs else "nothing parked on a person"),
+        "badge": need_status,
+    })
+
+    stall_ratio = (len(stalled) / len(agent_work)) if agent_work else 0.0
+    if stall_ratio >= 0.5:
+        agent_status = "act"
+    elif stalled:
+        agent_status = "watch"
+    elif working:
+        agent_status = "ok"
+    else:
+        agent_status = "watch"
+    signals.append({
+        "title": "Agent line",
+        "subtitle": f"{len(working)} working · {len(stalled)} stalled ≥{STALL_HOURS:g}h ({severe} ≥1d) · {len(queued)} queued",
+        "badge": agent_status,
+    })
+
+    if pr_oldest_days >= 14:
+        pr_status = "act"
+    elif pulls and (pr_oldest_days >= 3 or pr_stale):
+        pr_status = "watch"
+    else:
+        pr_status = "ok"
+    signals.append({
+        "title": "PR queue",
+        "subtitle": (f"{len(pulls)} open · {pr_older_1d} older than 1d · {pr_stale} idle ≥1d · oldest {pr_oldest_days:.0f}d"
+                     if pulls else "no open pull requests"),
+        "badge": pr_status,
+    })
+
+    if len(overdue_epics) >= 3 or worst_overdue >= 14:
+        epic_status = "act"
+    elif overdue_epics:
+        epic_status = "watch"
+    else:
+        epic_status = "ok"
+    signals.append({
+        "title": "Roadmap",
+        "subtitle": (f"{len(epic_rows)} epics in flight · {len(overdue_epics)} past due · worst {worst_overdue}d late"
+                     if overdue_epics else f"{len(epic_rows)} epics in flight · none past due"),
+        "badge": epic_status,
+    })
+
+    signals.append({"title": "Velocity", "subtitle": vel_reading, "badge": vel_status})
+
+    signals.append({
+        "title": "Backlog drift",
+        "subtitle": f"{created7} opened vs {closed7} closed in 7d · net {'+' if net7 > 0 else ''}{net7}",
+        "badge": "watch" if net7 > 0 else "ok",
+    })
+
+    if (lead_prev7 and lead7 > lead_prev7 * 1.25) or (lead7 == 0 and closed7 > 0):
+        lead_status = "watch"
+    else:
+        lead_status = "ok"
+    lead_reading = f"median {lead7:.1f}d from open to close (7d closes)" if lead7 else "no closes with usable dates in 7d"
+    if lead_prev7 and lead7:
+        lead_reading += f" · prior week {lead_prev7:.1f}d"
+    signals.append({"title": "Cycle time", "subtitle": lead_reading, "badge": lead_status})
+
+    signals.append({
+        "title": "Backlog",
+        "subtitle": f"{backlog_n} open backlog · {len(high_backlog)} high+ ({urgent_backlog} urgent)",
+        "badge": "watch" if urgent_backlog else "ok",
+    })
+
+    if not commit:
+        main_status, main_reading = "watch", "no commit data"
+    else:
+        commit_age = _age_sec(commit.get("date"), now)
+        main_status = "ok" if commit_age < 12 * 3600 else ("watch" if commit_age < 48 * 3600 else "act")
+        main_reading = f"last commit {_fmt(commit_age)} ago · {commit.get('sha', '')[:8]} {_short(commit.get('message') or '', 60)}"
+    signals.append({"title": "Main branch", "subtitle": main_reading, "badge": main_status})
+
+    tab_counts = {
+        "needs": len(needs_rows),
+        "flight": len(stalled),
+        "roadmap": len(overdue_epics),
+    }
 
     # ── company / agent-line issues
     company_rows = []
@@ -825,16 +1015,10 @@ def _derive(snap: dict) -> dict:
         flight_tone = "default"
     stats = [
         {
-            "label": "Open issues",
-            "value": len(open_recs),
-            "hint": f"{backlog_n} backlog · {active_total} active",
-            "tone": "default",
-        },
-        {
-            "label": "In flight",
-            "value": len(agent_work) + len(queued),
-            "hint": f"{len(working)} working · {len(stalled)} stalled · {len(queued)} queued",
-            "tone": flight_tone,
+            "label": "Needs you",
+            "value": n_needs,
+            "hint": f"{len(gates)} gates · {len(blocked)} blocked",
+            "tone": "warn" if n_needs else "muted",
         },
         {
             "label": "Stalled",
@@ -843,27 +1027,45 @@ def _derive(snap: dict) -> dict:
             "tone": "danger" if stalled else "muted",
         },
         {
-            "label": "Needs you",
-            "value": len(gates) + len(blocked),
-            "hint": f"{len(gates)} gates · {len(blocked)} blocked",
-            "tone": "warn" if (gates or blocked) else "muted",
+            "label": "In flight",
+            "value": len(agent_work) + len(queued),
+            "hint": f"{len(working)} working · {len(queued)} queued",
+            "tone": flight_tone,
+        },
+        {
+            "label": "Open",
+            "value": len(open_recs),
+            "hint": f"{backlog_n} backlog · {active_total} active",
+            "tone": "default",
         },
         {
             "label": "Closed · 7d",
             "value": closed7,
-            "hint": f"{closed7 / 7:.0f}/day · last close {_fmt(_age_sec(last_close_ts, now))} ago",
+            "hint": f"{closed7 / 7:.0f}/day · net {'+' if net7 > 0 else ''}{net7} open",
             "tone": "default",
+        },
+        {
+            "label": "Epics overdue",
+            "value": len(overdue_epics),
+            "hint": f"of {len(epic_rows)} in flight · worst {worst_overdue}d late",
+            "tone": "danger" if overdue_epics else "muted",
         },
     ]
 
     return {
         "stats": stats,
         "pulse_text": "\n".join(pulse),
+        "signals_rows": signals,
+        "priority_chart": prio_chart,
+        "tab_counts": tab_counts,
         "initiative_rows": initiative_rows,
         "epic_rows": epic_rows,
         "needs_rows": needs_rows,
+        "gates_rows": gates_rows,
+        "blocked_rows": blocked_rows,
         "stalled_rows": stalled_rows,
         "flight_rows": flight_rows,
+        "moving_rows": moving_rows,
         "stage_rows": stage_rows,
         "stage_chart": stage_chart,
         "velocity_rows": velocity_rows,
