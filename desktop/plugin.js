@@ -1770,10 +1770,20 @@ export default {
         have.set(b.id, disposers)
       } catch (err) {}
     }
+    let syncSeq = 0
     const syncBoards = attempt => {
+      const seq = ++syncSeq
       rest(withAgent('/boards', currentAgent()))
         .then(res => {
-          const boards = (res && res.boards) || []
+          if (seq !== syncSeq) return // a newer sync (agent/connection change) superseded this one
+          // Only a real answer prunes rows: an error body or an unexpected shape
+          // (e.g. a profile the backend behind this connection does not serve) must
+          // not wipe the rail while the user switches agents or gateways.
+          const boards = res && res.ok !== false && Array.isArray(res.boards) ? res.boards : null
+          if (!boards) {
+            if (attempt < 8) ctx.setTimeout(() => syncBoards(attempt + 1), Math.min(15000, 1500 * (attempt + 1)))
+            return
+          }
           const ids = new Set(boards.map(b => b && b.id).filter(Boolean))
           for (const id of [...have.keys()]) {
             if (!ids.has(id)) removeBoard(id)
@@ -1782,6 +1792,7 @@ export default {
           if (boards.length === 0 && attempt < 6) ctx.setTimeout(() => syncBoards(attempt + 1), 2000)
         })
         .catch(() => {
+          if (seq !== syncSeq) return
           if (attempt < 8) ctx.setTimeout(() => syncBoards(attempt + 1), Math.min(15000, 1500 * (attempt + 1)))
         })
     }
