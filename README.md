@@ -220,6 +220,10 @@ is the usual way to build a board over a script (`python3 scripts/probe.py …`)
   `cards` (pace, ETA forecast, 14-day completion sparkline), every row and card
   opening a markdown detail modal with labelled links. The recipe for tabbed
   boards, `cards`, `subtitlePath`, tab-jump rows and clickable detail modals.
+- `examples/boards/lightcraft-roadmap.json` + `examples/providers/lightcraft_board.py` —
+  single Roadmap tab for `fred/lightcraft-mobile`: burn-up chart, open tickets
+  by epic, initiative (`redesign`) and milestone-epic progress cards, each with
+  a markdown detail modal.
 
 Install a provider script where the board's command expects it, e.g.:
 

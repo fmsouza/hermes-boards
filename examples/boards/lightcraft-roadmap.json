@@ -1,0 +1,165 @@
+{
+  "id": "lightcraft-roadmap",
+  "title": "LightCraft Mobile Roadmap",
+  "description": "development roadmap \u2014 open tickets and progression by epic in fred/lightcraft-mobile",
+  "icon": "rocket",
+  "order": 45,
+  "refreshSeconds": 120,
+  "sources": {
+    "overview": {
+      "type": "command",
+      "command": "python3 ~/.hermes/boards/scripts/lightcraft_board.py overview",
+      "json": true,
+      "timeout": 120
+    },
+    "issue": {
+      "type": "command",
+      "command": "python3 ~/.hermes/boards/scripts/lightcraft_board.py issue {repo} {number}",
+      "json": true,
+      "timeout": 45,
+      "onDemand": true
+    },
+    "initiative": {
+      "type": "command",
+      "command": "python3 ~/.hermes/boards/scripts/lightcraft_board.py initiative {key}",
+      "json": true,
+      "timeout": 45,
+      "onDemand": true
+    },
+    "epic": {
+      "type": "command",
+      "command": "python3 ~/.hermes/boards/scripts/lightcraft_board.py epic {id}",
+      "json": true,
+      "timeout": 45,
+      "onDemand": true
+    }
+  },
+  "tabs": [
+    {
+      "id": "roadmap",
+      "label": "Roadmap",
+      "source": "overview",
+      "countPath": "derived.tab_counts.roadmap"
+    }
+  ],
+  "stats": [
+    {
+      "label": "Open",
+      "source": "overview",
+      "path": "derived.stats.0.value",
+      "hintSource": "overview",
+      "hintPath": "derived.stats.0.hint",
+      "tonePath": "derived.stats.0.tone",
+      "tab": "roadmap"
+    },
+    {
+      "label": "Doing",
+      "source": "overview",
+      "path": "derived.stats.1.value",
+      "hintSource": "overview",
+      "hintPath": "derived.stats.1.hint",
+      "tonePath": "derived.stats.1.tone",
+      "tab": "roadmap"
+    },
+    {
+      "label": "Needs Fred",
+      "source": "overview",
+      "path": "derived.stats.2.value",
+      "hintSource": "overview",
+      "hintPath": "derived.stats.2.hint",
+      "tonePath": "derived.stats.2.tone",
+      "tab": "roadmap"
+    },
+    {
+      "label": "Epics",
+      "source": "overview",
+      "path": "derived.stats.3.value",
+      "hintSource": "overview",
+      "hintPath": "derived.stats.3.hint",
+      "tonePath": "derived.stats.3.tone",
+      "tab": "roadmap"
+    },
+    {
+      "label": "Closed \u00b7 7d",
+      "source": "overview",
+      "path": "derived.stats.4.value",
+      "hintSource": "overview",
+      "hintPath": "derived.stats.4.hint",
+      "tonePath": "derived.stats.4.tone",
+      "tab": "roadmap"
+    },
+    {
+      "label": "Done",
+      "source": "overview",
+      "path": "derived.stats.5.value",
+      "hintSource": "overview",
+      "hintPath": "derived.stats.5.hint",
+      "tonePath": "derived.stats.5.tone",
+      "tab": "roadmap"
+    }
+  ],
+  "sections": [
+    {
+      "tab": "roadmap",
+      "title": "Burn-up",
+      "subtitlePath": "derived.roadmap_forecast.text",
+      "icon": "graph",
+      "type": "chart",
+      "source": "overview",
+      "path": "derived.roadmap_burnup",
+      "chart": {
+        "kind": "line",
+        "unit": ""
+      }
+    },
+    {
+      "tab": "roadmap",
+      "title": "Where the work is",
+      "subtitle": "open tickets by epic",
+      "icon": "graph",
+      "type": "chart",
+      "source": "overview",
+      "path": "derived.epic_open_chart",
+      "chart": {
+        "kind": "bar",
+        "unit": ""
+      }
+    },
+    {
+      "tab": "roadmap",
+      "title": "Initiatives",
+      "subtitle": "by open tickets \u2014 click a card for detail",
+      "icon": "layers",
+      "type": "cards",
+      "source": "overview",
+      "path": "derived.initiative_rows",
+      "wide": true,
+      "item": {
+        "detail": {
+          "source": "initiative",
+          "param": "key",
+          "valuePath": "name",
+          "render": "markdown"
+        }
+      }
+    },
+    {
+      "tab": "roadmap",
+      "title": "Epics",
+      "subtitle": "in roadmap order \u2014 click a card for detail",
+      "icon": "milestone",
+      "type": "cards",
+      "source": "overview",
+      "path": "derived.epic_rows",
+      "wide": true,
+      "item": {
+        "detail": {
+          "source": "epic",
+          "param": "id",
+          "valuePath": "id",
+          "render": "markdown"
+        }
+      }
+    }
+  ]
+}
