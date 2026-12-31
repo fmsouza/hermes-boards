@@ -22,15 +22,28 @@ every `/boards` and `/run` call, so only the nav rows need the reload).
 
 ```bash
 hermes plugins install https://github.com/fmsouza/hermes-boards --enable --yes-deps
+# then make the desktop half a STANDALONE plugin so Desktop + Webapp load Boards by default:
+./scripts/install_desktop_half.sh          # ~/.hermes; pass another home or set HERMES_HOME
 ```
 
-Repo: <https://github.com/fmsouza/hermes-boards> (issues/PRs welcome). Updating an
-installed copy: `hermes plugins update boards`.
+`install_desktop_half.sh` writes `~/.hermes/desktop-plugins/boards/plugin.js` (copy of
+`desktop/plugin.js` with a one-line header comment) and removes
+`.hermes-package.json`. That matters: reconcile copies a unified package's desktop
+half with a `.hermes-package.json` marker, and Hermes Desktop / the Webapp read that
+marker as **opt-in** (`defaultEnabled: false`) — Boards would show up in Settings →
+Plugins switched off, so boards are invisible in the Webapp until each browser turns
+it on. A standalone copy (no marker, byte-different from the package half so reconcile
+does not re-stamp it) loads by default on first open. Re-run the script after every
+`hermes plugins update boards`.
 
-The Webapp serves the page from the gateway host's
-`~/.hermes/desktop-plugins/boards/plugin.js`; a Desktop app reads its own machine's
-`~/.hermes/desktop-plugins/boards/plugin.js` — copy `desktop/plugin.js` there
-(or reconcile). See `hermes-agent` skill for the full install/remount notes.
+Repo: <https://github.com/fmsouza/hermes-boards> (issues/PRs welcome). Updating an
+installed copy: `hermes plugins update boards`, then re-run
+`scripts/install_desktop_half.sh`.
+
+A remote Desktop app loads `plugin.js` from its own machine's
+`~/.hermes/desktop-plugins/boards/` — copy the same standalone file there (e.g. fetch
+it from the repo's `desktop/plugin.js` and keep a different first line). See the
+`hermes-agent` skill for the full install/remount notes.
 
 ## Board JSON
 
