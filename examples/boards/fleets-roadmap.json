@@ -35,7 +35,7 @@
     }
   },
   "tabs": [
-    {"id": "health", "label": "Health", "source": "overview"},
+    {"id": "health", "label": "Health", "source": "overview", "countPath": "derived.tab_counts.health"},
     {"id": "needs", "label": "Needs you", "source": "overview", "countPath": "derived.tab_counts.needs"},
     {"id": "flight", "label": "In flight", "source": "overview", "countPath": "derived.tab_counts.flight"},
     {"id": "roadmap", "label": "Roadmap", "source": "overview", "countPath": "derived.tab_counts.roadmap"}

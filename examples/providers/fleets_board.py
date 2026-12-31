@@ -34,7 +34,7 @@ UA = "Mozilla/5.0 Hermes Board"
 REPO_DEFAULT = "gaialab/fleets"
 COMPANY_REPO = "gaialab/company"
 WEB_DEFAULT = "https://gitea.gaialab.space"
-SNAPSHOT_VERSION = 4
+SNAPSHOT_VERSION = 5
 
 OPEN_TTL = int(os.environ.get("FLEETS_BOARD_OPEN_TTL", "120"))
 CLOSED_TTL = int(os.environ.get("FLEETS_BOARD_CLOSED_TTL", "600"))
@@ -958,6 +958,7 @@ def _derive(snap: dict) -> dict:
     signals.append({"title": "Main branch", "subtitle": main_reading, "badge": main_status})
 
     tab_counts = {
+        "health": 0,
         "needs": len(needs_rows),
         "flight": len(stalled),
         "roadmap": len(overdue_epics),

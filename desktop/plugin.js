@@ -997,7 +997,12 @@ function TabbedBody({ board, sources, openExternal, tab, setTab }) {
     if (!src || !src.ok) return null
     // "today" is a to-do count, so finished items leave it.
     const rows = t.id === 'today' ? pick(src.data, 'attention') : null
-    return Array.isArray(rows) ? rows.filter(it => !(it.dismissable && done[it.key])).length : pick(src.data, t.countPath)
+    if (Array.isArray(rows)) return rows.filter(it => !(it.dismissable && done[it.key])).length
+    // A tab without countPath has no chip: never fall through to pick(data, undefined),
+    // which returns the whole source object and crashes React as an invalid child.
+    if (!t.countPath) return null
+    const n = pick(src.data, t.countPath)
+    return typeof n === 'number' || (typeof n === 'string' && n !== '') ? n : null
   }
   const sections = (board.sections || []).filter(s => s.tab === tab)
   return jsxs('div', { style: { width: '100%' }, children: [
