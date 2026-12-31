@@ -381,17 +381,40 @@
     },
     {
       "tab": "roadmap",
+      "title": "Burn-up",
+      "subtitlePath": "derived.roadmap_forecast.text",
+      "icon": "graph",
+      "type": "chart",
+      "source": "overview",
+      "path": "derived.roadmap_burnup",
+      "chart": {
+        "kind": "line",
+        "unit": ""
+      }
+    },
+    {
+      "tab": "roadmap",
+      "title": "Where the work is",
+      "subtitle": "open tickets by epic",
+      "icon": "graph",
+      "type": "chart",
+      "source": "overview",
+      "path": "derived.epic_open_chart",
+      "chart": {
+        "kind": "bar",
+        "unit": ""
+      }
+    },
+    {
+      "tab": "roadmap",
       "title": "Initiatives",
-      "subtitle": "progress per initiative — click for detail",
+      "subtitle": "progress, pace and forecast — click a card for detail",
       "icon": "layers",
-      "type": "list",
+      "type": "cards",
       "source": "overview",
       "path": "derived.initiative_rows",
       "wide": true,
       "item": {
-        "title": "title",
-        "subtitle": "subtitle",
-        "badge": "badge",
         "detail": {
           "source": "initiative",
           "param": "name",
@@ -403,17 +426,13 @@
     {
       "tab": "roadmap",
       "title": "Epics",
-      "subtitle": "milestones in flight, most overdue first — click for detail",
+      "subtitle": "progress, pace and forecast — biggest first, click a card for detail",
       "icon": "milestone",
-      "type": "list",
+      "type": "cards",
       "source": "overview",
       "path": "derived.epic_rows",
       "wide": true,
-      "limit": 30,
       "item": {
-        "title": "title",
-        "subtitle": "subtitle",
-        "badge": "badge",
         "detail": {
           "source": "epic",
           "param": "id",

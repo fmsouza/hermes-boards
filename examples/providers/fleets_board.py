@@ -34,7 +34,7 @@ UA = "Mozilla/5.0 Hermes Board"
 REPO_DEFAULT = "gaialab/fleets"
 COMPANY_REPO = "gaialab/company"
 WEB_DEFAULT = "https://gitea.gaialab.space"
-SNAPSHOT_VERSION = 6
+SNAPSHOT_VERSION = 8
 
 OPEN_TTL = int(os.environ.get("FLEETS_BOARD_OPEN_TTL", "120"))
 CLOSED_TTL = int(os.environ.get("FLEETS_BOARD_CLOSED_TTL", "600"))
@@ -648,6 +648,35 @@ def _derive(snap: dict) -> dict:
     for r in closed_recs:
         if r.get("initiative"):
             init_closed[r["initiative"]].append(r)
+    def _closed_dates(recs):
+        return sorted(d for d in (_parse(r.get("closed_at")) for r in recs) if d)
+
+    def _pace7(recs):
+        cut = now - timedelta(days=7)
+        return sum(1 for d in _closed_dates(recs) if d >= cut) / 7.0
+
+    def _eta_text(open_n, pace):
+        if open_n <= 0:
+            return "done"
+        if pace <= 0:
+            return "—"
+        days = open_n / pace
+        if days < 1:
+            return "today"
+        when = now + timedelta(days=days)
+        if days >= 365:
+            return f"{days / 365:.1f}y · {when.strftime('%b %Y')}"
+        return f"{int(round(days))}d · {when.strftime('%d %b').lstrip('0')}"
+
+    def _cum_series(recs, days=14):
+        ds = _closed_dates(recs)
+        out = []
+        for i in range(days - 1, -1, -1):
+            day = now - timedelta(days=i)
+            end = day.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
+            out.append({"label": f"{day.strftime('%b')} {day.day}", "value": sum(1 for x in ds if x < end)})
+        return out
+
     init_keys = sorted(set(init_open) | set(init_closed), key=lambda k: (-len(init_open.get(k, [])), k))
     initiative_rows = []
     for key in init_keys:
@@ -663,15 +692,29 @@ def _derive(snap: dict) -> dict:
             sub += f" · {active_n} active"
         if blocked_n:
             sub += f" · {blocked_n} blocked"
+        pace7 = _pace7(cl)
+        eta_txt = _eta_text(len(op), pace7)
+        tone = "warn" if len(op) and (blocked_n or pace7 == 0) else "default"
         initiative_rows.append({
             "name": key,
             "title": title,
             "subtitle": sub,
-            "badge": f"{pct}%",
+            "badge": "",
             "open": len(op),
             "closed": len(cl),
             "pct": pct,
             "blocked": blocked_n,
+            "tone": tone,
+            "metrics": [
+                ["Open", str(len(op))],
+                ["Done", str(len(cl))],
+                ["Active", str(active_n)],
+                ["Blocked", str(blocked_n)],
+                ["Pace", f"{pace7:.1f}/d"],
+                ["ETA", eta_txt],
+            ],
+            "spark": _cum_series(cl, 14) if cl else [],
+            "spark_label": "done · last 14d",
         })
 
     # ── epics / roadmap (milestones with open tickets)
@@ -679,6 +722,10 @@ def _derive(snap: dict) -> dict:
     for r in open_recs:
         if r.get("milestone_id") is not None:
             open_in_ms[r["milestone_id"]].append(r)
+    closed_in_ms = defaultdict(list)
+    for r in closed_recs:
+        if r.get("milestone_id") is not None:
+            closed_in_ms[r["milestone_id"]].append(r)
     epic_rows = []
     for m in milestones:
         if m.get("state") != "open":
@@ -690,16 +737,10 @@ def _derive(snap: dict) -> dict:
         total = op + cl
         pct = round(100.0 * cl / total) if total else 0
         recs = open_in_ms.get(m.get("id"), [])
+        cl_recs = closed_in_ms.get(m.get("id"), [])
         act = sum(1 for r in recs if r.get("state") in AGENT_STATES or r.get("state") == "queued")
         blk = sum(1 for r in recs if r.get("state") == "blocked")
         gates_n = sum(1 for r in recs if r.get("state") in GATE_STATES)
-        sub = f"{cl} done · {op} open"
-        if act:
-            sub += f" · {act} active"
-        if blk:
-            sub += f" · {blk} blocked"
-        if gates_n:
-            sub += f" · {gates_n} at gates"
         due_raw = (m.get("due_on") or "")[:10]
         due_day = _parse(due_raw)
         if due_day:
@@ -708,20 +749,64 @@ def _derive(snap: dict) -> dict:
         overdue_d = max(0, (now.date() - due_day.date()).days) if due_day else 0
         if due_day:
             due_lbl = f"{due_day.day} {due_day.strftime('%b')}"
-            sub += f" · due {due_lbl}" + (f" · {overdue_d}d late" if overdue_d else "")
+            sub = f"due {due_lbl}" + (f" · {overdue_d}d late" if overdue_d else "")
+        else:
+            sub = "no due date"
+        if gates_n:
+            sub += f" · {gates_n} at gates"
+        pace7 = _pace7(cl_recs)
+        eta_txt = _eta_text(op, pace7)
+        if overdue_d >= 14:
+            tone = "danger"
+        elif overdue_d > 0 or (op > 0 and pace7 == 0):
+            tone = "warn"
+        else:
+            tone = "default"
         epic_rows.append({
             "id": m.get("id"),
             "title": m.get("title") or "",
             "subtitle": sub,
-            "badge": f"{pct}%",
+            "badge": f"{overdue_d}d late" if overdue_d else "",
             "open": op,
             "closed": cl,
             "pct": pct,
             "blocked": blk,
             "due": due,
             "overdue": overdue_d,
+            "tone": tone,
+            "metrics": [
+                ["Open", str(op)],
+                ["Done", str(cl)],
+                ["Active", str(act)],
+                ["Blocked", str(blk)],
+                ["Pace", f"{pace7:.1f}/d"],
+                ["ETA", eta_txt],
+            ],
+            "spark": _cum_series(cl_recs, 14) if cl_recs else [],
+            "spark_label": "done · last 14d",
         })
-    epic_rows.sort(key=lambda e: (-e["overdue"], -e["open"], e["pct"]))
+    epic_rows.sort(key=lambda e: (-e["open"], -e["overdue"], e["pct"]))
+
+    # ── roadmap forecast (active epics)
+    active_epic_ids = {e["id"] for e in epic_rows}
+    active_closed = [r for r in closed_recs if r.get("milestone_id") in active_epic_ids]
+    roadmap_open = sum(e["open"] for e in epic_rows)
+    roadmap_pace = _pace7(active_closed)
+    if roadmap_open == 0:
+        fc_text = f"all {len(epic_rows)} epics in flight are complete"
+    elif roadmap_pace > 0:
+        fc_text = (f"{roadmap_open} open across {len(epic_rows)} epics · "
+                   f"closing {roadmap_pace:.1f}/day over 7d · all done ≈ {_eta_text(roadmap_open, roadmap_pace)}")
+    else:
+        fc_text = f"{roadmap_open} open across {len(epic_rows)} epics · no closes in the last 7d"
+    roadmap_burnup = _cum_series(active_closed, 30)
+    epic_open_chart = []
+    by_open = sorted(epic_rows, key=lambda e: -e["open"])
+    for e in by_open[:10]:
+        t = re.sub(r"^Epic[^:]*:\s*", "", e["title"] or "")
+        epic_open_chart.append({"label": _short(t or e["title"], 28), "value": e["open"]})
+    if len(by_open) > 10:
+        epic_open_chart.append({"label": "Other epics", "value": sum(e["open"] for e in by_open[10:])})
 
     # ── pipeline stages
     stage_rows = []
@@ -1065,6 +1150,9 @@ def _derive(snap: dict) -> dict:
         "tab_counts": tab_counts,
         "initiative_rows": initiative_rows,
         "epic_rows": epic_rows,
+        "roadmap_forecast": {"text": fc_text},
+        "roadmap_burnup": roadmap_burnup,
+        "epic_open_chart": epic_open_chart,
         "needs_rows": needs_rows,
         "gates_rows": gates_rows,
         "blocked_rows": blocked_rows,

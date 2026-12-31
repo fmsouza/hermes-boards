@@ -436,6 +436,104 @@ function ListSection({ section, src, openExternal, onOpenDetail, onOpenTab, capp
   })
 }
 
+function Sparkline({ rows, color }) {
+  const pts = (Array.isArray(rows) ? rows : []).map(r => Number(r && r.value)).filter(Number.isFinite)
+  if (pts.length < 2) return null
+  const W = 240, H = 44, pad = 2
+  const min = Math.min(...pts), max = Math.max(...pts), span = max - min || 1
+  const xs = i => pad + (W - 2 * pad) * (i / (pts.length - 1))
+  const ys = v => H - pad - (H - 2 * pad) * ((v - min) / span)
+  const line = pts.map((v, i) => `${i ? 'L' : 'M'}${xs(i).toFixed(1)} ${ys(v).toFixed(1)}`).join(' ')
+  const area = `${line} L ${xs(pts.length - 1).toFixed(1)} ${H - pad} L ${xs(0).toFixed(1)} ${H - pad} Z`
+  return jsxs('svg', {
+    viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'none', role: 'img',
+    style: { width: '100%', height: H, display: 'block' },
+    children: [
+      jsx('path', { key: 'a', d: area, fill: `color-mix(in srgb, ${color} 14%, transparent)` }),
+      jsx('path', { key: 'l', d: line, fill: 'none', stroke: color, strokeWidth: 1.8, strokeLinejoin: 'round', strokeLinecap: 'round', vectorEffect: 'non-scaling-stroke' }),
+      jsx('circle', { key: 'd', cx: xs(pts.length - 1), cy: ys(pts[pts.length - 1]), r: 2.4, fill: color })
+    ]
+  })
+}
+
+function CardsSection({ section, src, openExternal, onOpenDetail, capped = true }) {
+  if (!src) return emptyNote('No source configured.')
+  if (!src.ok) return errorNote(src.error || 'source failed')
+  const rows = pick(src.data, section.path)
+  if (!Array.isArray(rows) || rows.length === 0) return emptyNote(section.empty || 'Nothing to show.')
+  const map = section.item || {}
+  const detail = map.detail && typeof map.detail === 'object' ? map.detail : null
+  const limit = Number(section.limit) || 60
+  const openFor = row => {
+    if (!detail || !onOpenDetail) return null
+    let params = null
+    if (detail.params && typeof detail.params === 'object') {
+      const built = {}
+      for (const [k, field] of Object.entries(detail.params)) {
+        const v = pick(row, field)
+        if (v !== undefined && v !== null && v !== '') built[k] = v
+      }
+      if (Object.keys(built).length > 0) params = built
+    } else {
+      const param = detail.param || 'id'
+      const value = pick(row, detail.valuePath || param)
+      if (value !== undefined && value !== null && value !== '') params = { [param]: value }
+    }
+    if (!params) return null
+    return () => onOpenDetail({ source: detail.source, params, title: display(pick(row, map.title || 'title')), render: detail.render || 'text' })
+  }
+  return jsx('div', {
+    style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(300px, 100%), 1fr))', gap: 14, alignItems: 'stretch' },
+    children: rows.slice(0, limit).map((row, i) => {
+      const open = openFor(row)
+      const tone = TONE_COLORS[row.tone] || C.accent
+      const pct = Number(row.pct)
+      const pctShown = Number.isFinite(pct) ? Math.max(0, Math.min(100, pct)) : null
+      const badge = row.badge !== undefined && row.badge !== null && row.badge !== '' ? display(row.badge) : null
+      const metrics = Array.isArray(row.metrics) ? row.metrics : []
+      return jsx(HoverRow, {
+        onActivate: open || undefined,
+        style: { padding: 0, margin: 0, borderRadius: 10, alignItems: 'stretch', flexDirection: 'column', gap: 0, fontSize: 12, lineHeight: 1.4 },
+        children: hover => jsxs('div', {
+          style: {
+            display: 'flex', flexDirection: 'column', gap: 10, flex: '1 1 auto', minWidth: 0, boxSizing: 'border-box',
+            padding: '14px 15px', borderRadius: 10, height: '100%',
+            border: `1px solid ${hover && open ? C.accent : C.stroke}`,
+            background: hover && open ? C.hoverBg : C.softBg
+          },
+          children: [
+            jsxs('div', { key: 'h', style: { display: 'flex', alignItems: 'flex-start', gap: 8, minWidth: 0 }, children: [
+              jsx('div', { key: 't', style: { flex: '1 1 auto', minWidth: 0, fontSize: 13.5, fontWeight: 600, color: C.primary, lineHeight: 1.35, ...clamp(2) }, children: display(pick(row, map.title || 'title')) }),
+              badge ? jsx(Badge, { key: 'b', variant: row.tone === 'danger' ? 'destructive' : row.tone === 'warn' ? 'warn' : 'outline', size: 'xs', children: badge }) : null
+            ] }),
+            row.subtitle ? jsx('div', { key: 's', style: { fontSize: 11.5, color: C.tertiary, ...clamp(2) }, children: display(row.subtitle) }) : null,
+            pctShown !== null
+              ? jsxs('div', { key: 'p', style: { display: 'flex', alignItems: 'center', gap: 10 }, children: [
+                  jsx('span', { key: 'n', style: { fontSize: 22, fontWeight: 650, color: row.tone === 'default' || !row.tone ? C.accent : tone, fontVariantNumeric: 'tabular-nums', lineHeight: 1 }, children: `${Math.round(pct)}%` }),
+                  jsx('span', { key: 'bar', style: { flex: '1 1 auto', height: 6, borderRadius: 999, background: `color-mix(in srgb, ${C.stroke} 80%, transparent)`, overflow: 'hidden' }, children:
+                    jsx('span', { style: { display: 'block', width: `${pctShown}%`, height: '100%', borderRadius: 999, background: row.tone === 'default' || !row.tone ? C.accent : tone } })
+                  })
+                ] })
+              : null,
+            metrics.length
+              ? jsx('div', { key: 'm', style: { display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', columnGap: 10, rowGap: 8 }, children: metrics.map((m, mi) => jsxs('div', { key: `m-${mi}`, style: { display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }, children: [
+                  jsx('span', { style: { fontSize: 10, color: C.tertiary, textTransform: 'uppercase', letterSpacing: '0.05em', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }, children: m[0] }),
+                  jsx('span', { style: { fontSize: 12.5, fontWeight: 600, color: C.primary, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }, children: m[1] })
+                ] })) })
+              : null,
+            Array.isArray(row.spark) && row.spark.length > 1
+              ? jsxs('div', { key: 'sp', style: { marginTop: 'auto', display: 'flex', flexDirection: 'column', gap: 4 }, children: [
+                  jsx(Sparkline, { rows: row.spark, color: row.tone === 'default' || !row.tone ? C.accent : tone }),
+                  jsx('div', { key: 'c', style: { fontSize: 10.5, color: C.tertiary }, children: row.spark_label || '' })
+                ] })
+              : null
+          ]
+        })
+      }, `card-${i}`)
+    })
+  })
+}
+
 function TableSection({ section, src, capped = true }) {
   if (!src) return emptyNote('No source configured.')
   if (!src.ok) return errorNote(src.error || 'source failed')
@@ -753,6 +851,7 @@ function SectionBody({ section, src, openExternal, onOpenDetail, onOpenTab, capp
   const type = String(section.type || 'markdown').toLowerCase()
   if (type === 'probes') return jsx(Probes, { src })
   if (type === 'list') return jsx(ListSection, { section, src, openExternal, onOpenDetail, onOpenTab, capped })
+  if (type === 'cards') return jsx(CardsSection, { section, src, openExternal, onOpenDetail, capped })
   if (type === 'table') return jsx(TableSection, { section, src, capped })
   if (type === 'links') return jsx(LinksSection, { section, src, openExternal, capped })
   if (type === 'chart') return jsx(ChartSection, { section, src })
@@ -1024,10 +1123,11 @@ function TabbedBody({ board, sources, openExternal, tab, setTab, rest, boardId }
     }) }),
     jsx('div', { key: 'grid', style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(440px, 100%), 1fr))', columnGap: 28, rowGap: 36, alignItems: 'start' }, children: sections.map(section => {
       const src = sources[section.source]
+      const sub = section.subtitlePath && src && src.ok ? display(pick(src.data, section.subtitlePath)) : section.subtitle || ''
       return jsxs('section', { style: { minWidth: 0, gridColumn: section.wide ? '1 / -1' : undefined }, children: [
         jsxs('div', { key: 'hd', style: { display: 'flex', flexDirection: 'column', minHeight: 42 }, children: [
           jsx('div', { key: 'h', style: { fontSize: 15, fontWeight: 640, color: C.primary, lineHeight: '20px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }, children: section.title }),
-          jsx('div', { key: 's', style: { fontSize: 12, color: C.tertiary, marginTop: 2, lineHeight: '16px', minHeight: 16, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }, children: section.subtitle || '' })
+          jsx('div', { key: 's', style: { fontSize: 12, color: C.tertiary, marginTop: 2, lineHeight: '16px', minHeight: 16, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }, children: sub })
         ] }),
         jsx('div', { key: 'b', style: { marginTop: 12 }, children: section.type === 'feed'
           ? jsx(FeedSection, { section, src, done, onSelect: setSelected, capped: false })
@@ -1215,7 +1315,9 @@ function BoardPage({ rest, openExternal, boardId }) {
               'div',
               { style: wide ? { gridColumn: '1 / -1', minWidth: 0 } : { minWidth: 0 }, children: jsx(Card, {
                 title: section.title || section.source || `Section ${i + 1}`,
-                subtitle: section.subtitle || undefined,
+                subtitle: section.subtitlePath && section.source && sources[section.source] && sources[section.source].ok
+                  ? display(pick(sources[section.source].data, section.subtitlePath))
+                  : section.subtitle || undefined,
                 icon: section.icon || undefined,
                 right: section.source && sources[section.source] ? jsx(Badge, { size: 'xs', variant: 'outline', children: `${sources[section.source].ms || 0} ms` }) : null,
                 children: jsx(SectionBody, { section, src, openExternal, onOpenDetail: setDetail })

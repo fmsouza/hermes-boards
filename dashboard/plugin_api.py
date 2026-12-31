@@ -488,7 +488,7 @@ def _drop_board_cache(board_id: str) -> None:
 def _validate_board(data: dict) -> list[str]:
     warnings: list[str] = []
     ok_sources = {"probe", "http_json", "http_text", "file", "command"}
-    ok_sections = {"probes", "list", "table", "markdown", "links", "chart"}
+    ok_sections = {"probes", "list", "cards", "feed", "table", "markdown", "links", "chart"}
     sources = data.get("sources") or {}
     if not isinstance(sources, dict):
         warnings.append("sources must be an object")
