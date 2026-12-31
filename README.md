@@ -109,6 +109,10 @@ Example `sources`:
 - `probes` renders a status strip (needs a `probe` source or array of probe objects).
 - `list` renders rows from an array; `item` maps field paths; `url` makes rows clickable
   (opens externally); `badge` shows a small tag.
+- `cards` renders a responsive card grid (~3 across) from rows carrying `title`,
+  optional `subtitle`, `badge`, `tone`, `pct` (big % + progress bar), `metrics`
+  (`[[label, value], …]`), `spark` (`[{label, value}…]` sparkline) and `spark_label`;
+  `item.detail` opens the detail modal on click.
 - `table` renders columns from `columns[].key` paths.
 - `markdown` shows plain text (from `source`+`path`, or inline `text`) pre-wrapped.
 - `links` uses inline `items` or an array source.
@@ -287,8 +291,10 @@ actions pinned to the bottom. Options you can set in the JSON:
 - `markdown` sections render real markdown: `#`–`####` headings, `**bold**`,
   `*italic*`, `` `code` ``, bullet and numbered lists, fenced code blocks,
   `---` rules, `[label](url)` and bare URLs (clickable). No raw text wall.
-- Section header: optional `"icon": "<codicon>"` and `"subtitle": "…"` next to
-  the title; `"wide": true` spans the grid; tables are always wide.
+- Section header: optional `"icon": "<codicon>"`, `"subtitle": "…"` or
+  `"subtitlePath": "<dot path into the section source data>"` (dynamic subtitle,
+  e.g. a forecast line) next to the title; `"wide": true` spans the grid; tables are
+  always wide.
 - Stats: `"tone": "default|accent|warn|danger|muted"` or `"tonePath"` to read the
   tone from source data (e.g. `"derived.stats.2.tone"`) — colors the big number
   and highlights what needs attention.
