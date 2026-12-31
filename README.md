@@ -231,6 +231,40 @@ messages (`examples/boards/cron-jobs.json` + `examples/providers/cron_jobs.py`):
   put the file in that profile's `boards/` dir). `refreshSeconds` controls how
   often the overview is re-read.
 
+## Tabbed boards & feed sections
+
+A board can become a tabbed page with a feed of clickable items that carry
+next-step actions (built by the Pera Ops agent; merged from its local variant):
+
+```json
+{
+  "id": "pera-ops", "agentProfile": "pera-ops",
+  "tabs": [
+    {"id": "today", "label": "Today", "source": "ops", "countPath": "attentionCount"},
+    {"id": "all", "label": "All", "source": "ops"}
+  ],
+  "stats": [{"label": "Today", "source": "ops", "path": "attentionCount", "tab": "today"}],
+  "sections": [
+    {"tab": "today", "title": "Do now", "type": "feed", "source": "ops", "path": "attention"}
+  ]
+}
+```
+
+- `tabs`: `{id, label, source?, countPath?}` — a tab bar is drawn, each tab shows
+  a count chip (from `countPath` on the tab's source data; a tab with id `today`
+  also counts the `attention` array minus dismissed items) and sections are
+  filtered by `section.tab`. Stats with `"tab"` are clickable and jump to it.
+- `feed` sections render one card per row: `key`, `title`, `detail`, optional
+  `tag` + `tone` (`danger|warn|good|muted`), right-side `metric`/`unit`,
+  `dismissable` (stored in `localStorage` under `boards.done`, with a
+  “Show N done” toggle), click opens an item dialog with `facts` (`[[label,
+  value]]`), `body` (markdown), `links` (`{label, url}`), and `actions`
+  (`{label, prompt}`): pressing an action opens a new chat with that prompt
+  pre-filled in the composer (`board.agentProfile` picks the profile; falls back
+  to copying the prompt to the clipboard). Nothing is sent until Enter.
+- Tabbed boards use a page-like layout (tabs bar → stats grid → up to 2-column
+  sections, 1240px max width); feed lists inherit the same scroll cap as lists.
+
 ## Styling & typography options
 
 Boards are rendered with a typographic scale (page title, uppercase section labels,

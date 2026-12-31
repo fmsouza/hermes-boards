@@ -253,10 +253,14 @@ function Markdown({ text, openExternal }) {
   })
 }
 
-function Stat({ label, value, hint, tone }) {
+function Stat({ label, value, hint, tone, onClick }) {
   const valueColor = TONE_COLORS[tone] || C.primary
   return jsxs('div', {
-    style: { ...cardStyle, height: '100%', minWidth: 0, padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 4 },
+    onClick,
+    role: onClick ? 'button' : undefined,
+    tabIndex: onClick ? 0 : undefined,
+    onKeyDown: onClick ? e => { if (e.key === 'Enter' || e.key === ' ') onClick() } : undefined,
+    style: { ...cardStyle, height: '100%', minWidth: 0, padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 4, cursor: onClick ? 'pointer' : undefined },
     children: [
       jsx('div', { style: { fontSize: 10.5, fontWeight: 600, color: C.tertiary, textTransform: 'uppercase', letterSpacing: '0.07em', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }, children: label }),
       jsx('div', { style: { fontSize: 24, fontWeight: 650, color: valueColor, lineHeight: 1.2, letterSpacing: '-0.02em', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }, children: value }),
@@ -850,6 +854,170 @@ function DetailModal({ rest, boardId, detail, onClose, openExternal }) {
   })
 }
 
+// ── Tabbed boards: `tabs` + `feed` sections (clickable items with context) ──
+const FEED_TONES = { danger: C.danger, warn: C.warn, good: 'var(--ds-success, #2f9e62)', muted: C.tertiary }
+const DONE_KEY = 'boards.done'
+
+function readDone() {
+  try {
+    return JSON.parse(localStorage.getItem(DONE_KEY)) || {}
+  } catch (err) {
+    return {}
+  }
+}
+
+const clamp = lines => ({ overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: lines, WebkitBoxOrient: 'vertical', overflowWrap: 'anywhere' })
+const chip = color => ({ fontSize: 10.5, fontWeight: 600, color, background: `color-mix(in srgb, ${color} 12%, transparent)`, borderRadius: 999, padding: '1px 8px', whiteSpace: 'nowrap' })
+
+function FeedItem({ it, done, onOpen }) {
+  const [hover, setHover] = useState(false)
+  const color = FEED_TONES[it.tone] || C.tertiary
+  return jsxs('button', {
+    type: 'button',
+    onClick: onOpen,
+    onMouseEnter: () => setHover(true),
+    onMouseLeave: () => setHover(false),
+    style: { display: 'flex', alignItems: 'center', gap: 14, width: '100%', textAlign: 'left', cursor: 'pointer', font: 'inherit', padding: '13px 14px', borderRadius: 10, border: `1px solid ${hover ? C.accent : C.stroke}`, background: hover ? C.hoverBg : C.softBg, opacity: done ? 0.5 : 1 },
+    children: [
+      jsx('span', { key: 'dot', style: { width: 8, height: 8, borderRadius: 99, background: color, flex: '0 0 auto' } }),
+      jsxs('span', { key: 'text', style: { flex: '1 1 auto', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 4 }, children: [
+        jsx('span', { key: 't', style: { fontSize: 13.5, fontWeight: 560, color: C.primary, lineHeight: 1.4, ...clamp(2) }, children: it.title }),
+        it.tag || it.detail
+          ? jsxs('span', { key: 'd', style: { display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }, children: [
+              it.tag ? jsx('span', { key: 'g', style: chip(color), children: it.tag }) : null,
+              jsx('span', { key: 'x', style: { fontSize: 12, color: C.tertiary, minWidth: 0, ...clamp(1) }, children: it.detail })
+            ] })
+          : null
+      ] }),
+      it.metric
+        ? jsxs('span', { key: 'm', style: { flex: '0 0 auto', textAlign: 'right', display: 'flex', flexDirection: 'column' }, children: [
+            jsx('span', { key: 'v', style: { fontSize: 18, fontWeight: 650, color: it.tone === 'muted' ? C.primary : color, fontVariantNumeric: 'tabular-nums' }, children: it.metric }),
+            jsx('span', { key: 'u', style: { fontSize: 10.5, color: C.tertiary }, children: it.unit })
+          ] })
+        : null,
+      jsx(Codicon, { key: 'c', name: 'chevron-right', size: 14, style: { color: hover ? C.accent : C.tertiary, flex: '0 0 auto' } })
+    ]
+  })
+}
+
+function FeedSection({ section, src, done, onSelect }) {
+  const [showDone, setShowDone] = useState(false)
+  if (!src) return emptyNote('No source configured.')
+  if (!src.ok) return errorNote(src.error || 'source failed')
+  const rows = pick(src.data, section.path)
+  if (!Array.isArray(rows) || rows.length === 0) return emptyNote(section.empty || 'Nothing to show.')
+  const isDone = it => it.dismissable && done[it.key]
+  const hidden = rows.filter(isDone).length
+  return jsxs('div', { style: { display: 'flex', flexDirection: 'column', gap: 8, maxHeight: scrollCap(section, 'list'), overflowY: 'auto', paddingRight: 4 }, children: [
+    ...rows.filter(it => showDone || !isDone(it)).map(it => jsx(FeedItem, { it, done: isDone(it), onOpen: () => onSelect(it) }, it.key)),
+    hidden
+      ? jsx('button', { key: 'more', type: 'button', onClick: () => setShowDone(!showDone), style: { alignSelf: 'flex-start', background: 'none', border: 'none', padding: 0, cursor: 'pointer', font: 'inherit', fontSize: 12, color: C.tertiary }, children: showDone ? 'Hide done' : `Show ${hidden} done` })
+      : null
+  ] })
+}
+
+function ItemDialog({ it, done, profile, onToggleDone, onClose, openExternal }) {
+  const [note, setNote] = useState('')
+  useEffect(() => setNote(''), [it && it.key])
+  if (!it) return null
+  const copy = async prompt => {
+    try {
+      await navigator.clipboard.writeText(prompt)
+      setNote('Prompt copied. Paste it into a new chat.')
+    } catch (err) {
+      setNote(prompt)
+    }
+  }
+  // Puts the prompt in a new chat's composer; the user reviews it and presses Enter.
+  const ask = async prompt => {
+    haptic('tap')
+    try {
+      if (!host.newChat || !host.composer) return copy(prompt)
+      onClose()
+      await host.newChat(profile || currentAgent() || null)
+      const placed = await host.composer.setDraft('new', prompt)
+      if (!placed) await navigator.clipboard.writeText(prompt)
+    } catch (err) {
+      return copy(prompt)
+    }
+  }
+  return jsx(Dialog, {
+    open: true,
+    onOpenChange: open => {
+      if (!open) onClose()
+    },
+    children: jsxs(DialogContent, {
+      style: { width: 'min(680px, 94vw)', maxWidth: 'none' },
+      children: [
+        jsx(DialogHeader, { key: 'h', children: jsxs('div', { style: { display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'flex-start', minWidth: 0 }, children: [
+          it.tag ? jsx('span', { key: 'g', style: chip(FEED_TONES[it.tone] || C.tertiary), children: it.tag }) : null,
+          jsx(DialogTitle, { key: 't', style: { lineHeight: 1.4, overflowWrap: 'anywhere' }, children: it.title }),
+          it.detail ? jsx(DialogDescription, { key: 'd', children: it.detail }) : null
+        ] }) }),
+        jsxs('div', { key: 'b', style: { overflowY: 'auto', maxHeight: 'min(50vh, 460px)', display: 'flex', flexDirection: 'column', gap: 14 }, children: [
+          it.facts && it.facts.length
+            ? jsx('div', { key: 'f', style: { display: 'grid', gridTemplateColumns: 'max-content 1fr', columnGap: 18, rowGap: 6, fontSize: 12.5 }, children: it.facts.flatMap(([k, v]) => [
+                jsx('span', { style: { color: C.tertiary }, children: k }, `k-${k}`),
+                jsx('span', { style: { color: C.primary, overflowWrap: 'anywhere' }, children: v }, `v-${k}`)
+              ]) })
+            : null,
+          it.body ? jsx(Markdown, { key: 'm', text: it.body, openExternal }) : null
+        ] }),
+        jsxs('div', { key: 'a', style: { display: 'flex', flexWrap: 'wrap', gap: 8, borderTop: `1px solid ${C.stroke}`, paddingTop: 14 }, children: [
+          ...(it.actions || []).map((a, i) => jsx(Button, { variant: i === 0 ? 'default' : 'secondary', size: 'sm', type: 'button', title: a.prompt, onClick: () => ask(a.prompt), children: a.label }, `a-${i}`)),
+          ...(it.links || []).map((l, i) => jsx(Button, { variant: 'secondary', size: 'sm', type: 'button', onClick: () => openExternal(l.url), children: `${l.label} ↗` }, `l-${i}`)),
+          it.dismissable ? jsx(Button, { key: 'done', variant: 'ghost', size: 'sm', type: 'button', style: { marginLeft: 'auto' }, onClick: () => { onToggleDone(it.key); onClose() }, children: done[it.key] ? 'Mark not done' : 'Mark done' }) : null
+        ] }),
+        jsx('div', { key: 'n', style: { fontSize: 11.5, color: C.tertiary, overflowWrap: 'anywhere' }, children: note || ((it.actions || []).length ? 'Buttons open a new chat with the request written for you. Nothing is sent until you press Enter.' : '') })
+      ]
+    })
+  })
+}
+
+function TabbedBody({ board, sources, openExternal, tab, setTab }) {
+  const [selected, setSelected] = useState(null)
+  const [done, setDone] = useState(readDone)
+  const toggleDone = key => {
+    const next = { ...done }
+    if (next[key]) delete next[key]
+    else next[key] = Date.now()
+    setDone(next)
+    try {
+      localStorage.setItem(DONE_KEY, JSON.stringify(next))
+    } catch (err) {}
+  }
+  const count = t => {
+    const src = sources[t.source]
+    if (!src || !src.ok) return null
+    // "today" is a to-do count, so finished items leave it.
+    const rows = t.id === 'today' ? pick(src.data, 'attention') : null
+    return Array.isArray(rows) ? rows.filter(it => !(it.dismissable && done[it.key])).length : pick(src.data, t.countPath)
+  }
+  const sections = (board.sections || []).filter(s => s.tab === tab)
+  return jsxs('div', { style: { maxWidth: 1240 }, children: [
+    jsx('div', { key: 'tabs', role: 'tablist', style: { display: 'flex', gap: 4, borderBottom: `1px solid ${C.stroke}`, margin: '8px 0 24px', overflowX: 'auto' }, children: board.tabs.map(t => {
+      const n = count(t)
+      const active = t.id === tab
+      return jsxs('button', {
+        type: 'button', role: 'tab', 'aria-selected': active, onClick: () => setTab(t.id),
+        style: { display: 'flex', alignItems: 'center', gap: 7, background: 'none', border: 'none', borderBottom: `2px solid ${active ? C.accent : 'transparent'}`, padding: '8px 14px 10px', cursor: 'pointer', font: 'inherit', fontSize: 13.5, fontWeight: active ? 620 : 500, color: active ? C.primary : C.secondary, whiteSpace: 'nowrap' },
+        children: [t.label, n ? jsx('span', { key: 'n', style: chip(active ? C.accent : C.tertiary), children: n }) : null]
+      }, t.id)
+    }) }),
+    jsx('div', { key: 'grid', style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(440px, 100%), 1fr))', columnGap: 28, rowGap: 36, alignItems: 'start' }, children: sections.map(section => {
+      const src = sources[section.source]
+      return jsxs('section', { style: { minWidth: 0, gridColumn: section.wide ? '1 / -1' : undefined }, children: [
+        jsx('div', { key: 'h', style: { fontSize: 15, fontWeight: 640, color: C.primary }, children: section.title }),
+        section.subtitle ? jsx('div', { key: 's', style: { fontSize: 12, color: C.tertiary, marginTop: 2 }, children: section.subtitle }) : null,
+        jsx('div', { key: 'b', style: { marginTop: 12 }, children: section.type === 'feed'
+          ? jsx(FeedSection, { section, src, done, onSelect: setSelected })
+          : jsx(SectionBody, { section, src, openExternal }) })
+      ] }, `${tab}-${section.title}`)
+    }) }),
+    jsx(ItemDialog, { key: 'dlg', it: selected, done, profile: board.agentProfile, onToggleDone: toggleDone, onClose: () => setSelected(null), openExternal })
+  ] })
+}
+
 function BoardPage({ rest, openExternal, boardId }) {
   const agent = useAgentProfile()
   const query = useQuery({
@@ -875,6 +1043,9 @@ function BoardPage({ rest, openExternal, boardId }) {
     query.refetch()
   }
 
+  const [tab, setTab] = useState(null)
+  const tabbed = ok && Array.isArray(board.tabs) && board.tabs.length > 0
+  const activeTab = tabbed ? tab || board.tabs[0].id : null
   const [detail, setDetail] = useState(null)
   const [editing, setEditing] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -985,7 +1156,14 @@ function BoardPage({ rest, openExternal, boardId }) {
       : null,
     ok && stats.length > 0
       ? jsx('div', {
-          style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(165px, 1fr))', gap: 12, marginBottom: 16, alignItems: 'stretch' },
+          style: {
+            display: 'grid',
+            gridTemplateColumns: tabbed ? 'repeat(auto-fit, minmax(150px, 1fr))' : 'repeat(auto-fit, minmax(165px, 1fr))',
+            gap: 12,
+            marginBottom: 16,
+            alignItems: 'stretch',
+            ...(tabbed ? { maxWidth: 1240 } : {})
+          },
           children: stats.map((s, i) => {
             const src = s.source ? sources[s.source] : null
             const value = s.value !== undefined ? s.value : src && src.ok ? pick(src.data, s.path) : undefined
@@ -1001,11 +1179,13 @@ function BoardPage({ rest, openExternal, boardId }) {
               const ts = sources[s.toneSource]
               if (ts.ok) tone = pick(ts.data, s.tonePath) || tone
             }
-            return jsx(Stat, { label: s.label || `stat ${i + 1}`, value: display(value), hint, tone }, `stat-${i}`)
+            return jsx(Stat, { label: s.label || `stat ${i + 1}`, value: display(value), hint, tone, onClick: tabbed && s.tab ? () => setTab(s.tab) : undefined }, `stat-${i}`)
           })
         })
       : null,
-    ok && sections.length > 0
+    tabbed
+      ? jsx(TabbedBody, { board, sources, openExternal, tab: activeTab, setTab })
+      : ok && sections.length > 0
       ? jsx('div', {
           style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 400px), 1fr))', gap: 16, alignItems: 'stretch' },
           children: sections.map((section, i) => {
@@ -1027,7 +1207,7 @@ function BoardPage({ rest, openExternal, boardId }) {
       : ok
         ? jsx('div', { style: { ...cardStyle, fontSize: 13, color: C.secondary }, children: 'This board has no sections yet — add some to its JSON file.' })
         : null,
-    jsx('div', {
+    tabbed ? null : jsx('div', {
       style: { marginTop: 16, fontSize: 11, color: C.tertiary },
       children: `Board definition: <hermes home>/boards/${boardId}.json · refreshes every ${board.refreshSeconds || 60} s while open`
     }),
