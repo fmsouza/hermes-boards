@@ -3,9 +3,11 @@ label: Boards
 version: 0.8.4
 description: >-
   Generic dashboard boards for Hermes. A board is a JSON file in
-  <hermes home>/boards/<id>.json: stats + sections (probes, lists, tables,
-  markdown, links) fed by named sources (HTTP JSON/text, URL probes, files,
-  commands). Each board gets its own rail row and page on Desktop and Webapp.
+  <hermes home>/boards/<id>.json: stats + sections (probes, lists, cards,
+  feed, tables, markdown, links, charts), tabs with per-tab counts, clickable
+  detail modals and tab-jump rows fed by named sources (HTTP JSON/text, URL
+  probes, files, commands). Each board gets its own rail row and page on
+  Desktop and Webapp.
 author: Fred Souza + Hermes
 requires_hermes: ">=0.23.6"
 provides_tools: []

@@ -197,6 +197,14 @@ is the usual way to build a board over a script (`python3 scripts/probe.py …`)
 - `examples/boards/portavia-ops.json` + `examples/providers/portavia_ops.py` —
   business-ops board: site probes, support inbox list with a **read-in-modal**
   detail source, clickable Gitea issues, escalations and the weekly report.
+- `examples/boards/cron-jobs.json` + `examples/providers/cron_jobs.py` — Hermes
+  scheduled jobs and their run outputs (see "Cron job results board" below).
+- `examples/boards/fleets-roadmap.json` + `examples/providers/fleets_board.py` —
+  tabbed project-health board over a Gitea repo: Health signals + charts,
+  Needs you, In flight, and a Roadmap tab with burn-up chart and progress
+  `cards` (pace, ETA forecast, 14-day completion sparkline), every row and card
+  opening a markdown detail modal with labelled links. The recipe for tabbed
+  boards, `cards`, `subtitlePath`, tab-jump rows and clickable detail modals.
 
 Install a provider script where the board's command expects it, e.g.:
 
@@ -259,7 +267,8 @@ next-step actions (built by the Pera Ops agent; merged from its local variant):
 
 - `tabs`: `{id, label, source?, countPath?}` — a tab bar is drawn, each tab shows
   a count chip (from `countPath` on the tab's source data; a tab with id `today`
-  also counts the `attention` array minus dismissed items) and sections are
+  also counts the `attention` array minus dismissed items; a tab without
+  `countPath` shows no chip) and sections are
   filtered by `section.tab`. Stats with `"tab"` are clickable and jump to it.
 - `feed` sections render one card per row: `key`, `title`, `detail`, optional
   `tag` + `tone` (`danger|warn|good|muted`), right-side `metric`/`unit`,

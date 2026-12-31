@@ -1,7 +1,7 @@
 {
   "name": "boards",
   "label": "Boards",
-  "description": "Generic dashboard boards defined as JSON files (stats, probes, lists, tables, markdown, links)",
+  "description": "Generic dashboard boards defined as JSON files (stats, tabs, probes, lists, cards, feed, tables, markdown, links, charts, detail modals)",
   "icon": "LayoutDashboard",
   "version": "0.8.4",
   "api": "plugin_api.py"
