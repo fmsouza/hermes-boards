@@ -359,7 +359,7 @@ function Probes({ src }) {
   })
 }
 
-function ListSection({ section, src, openExternal, onOpenDetail, capped = true }) {
+function ListSection({ section, src, openExternal, onOpenDetail, onOpenTab, capped = true }) {
   if (!src) return emptyNote('No source configured.')
   if (!src.ok) return errorNote(src.error || 'source failed')
   const rows = pick(src.data, section.path)
@@ -383,7 +383,10 @@ function ListSection({ section, src, openExternal, onOpenDetail, capped = true }
       const url = map.url ? pick(row, map.url) : undefined
       const detail = map.detail && typeof map.detail === 'object' ? map.detail : null
       let open
-      if (typeof url === 'string' && /^https?:\/\//.test(url)) open = () => openExternal(url)
+      let actionIcon = 'eye'
+      const tabTarget = map.tab ? pick(row, map.tab) : null
+      if (typeof url === 'string' && /^https?:\/\//.test(url)) { open = () => openExternal(url); actionIcon = 'link-external' }
+      else if (typeof tabTarget === 'string' && tabTarget && onOpenTab) { open = () => onOpenTab(tabTarget); actionIcon = 'arrow-right' }
       else if (detail && onOpenDetail) {
         let params = null
         if (detail.params && typeof detail.params === 'object') {
@@ -422,7 +425,7 @@ function ListSection({ section, src, openExternal, onOpenDetail, capped = true }
                   ? jsx(Badge, { key: 'b', variant: badgeVariant, size: 'xs', children: display(badge) })
                   : null,
                 open
-                  ? jsx(Codicon, { key: 'ic', name: open && typeof url === 'string' && url ? 'link-external' : 'eye', size: 13, style: { color: hover ? C.accent : C.tertiary, flex: '0 0 auto' } })
+                  ? jsx(Codicon, { key: 'ic', name: actionIcon, size: 13, style: { color: hover ? C.accent : C.tertiary, flex: '0 0 auto' } })
                   : null
               ]
             })
@@ -746,10 +749,10 @@ function ChartSection({ section, src }) {
   return jsx('div', { style: { flex: '1 1 auto', minHeight: 0, display: 'flex', alignItems: 'center', width: '100%' }, children: chart })
 }
 
-function SectionBody({ section, src, openExternal, onOpenDetail, capped = true }) {
+function SectionBody({ section, src, openExternal, onOpenDetail, onOpenTab, capped = true }) {
   const type = String(section.type || 'markdown').toLowerCase()
   if (type === 'probes') return jsx(Probes, { src })
-  if (type === 'list') return jsx(ListSection, { section, src, openExternal, onOpenDetail, capped })
+  if (type === 'list') return jsx(ListSection, { section, src, openExternal, onOpenDetail, onOpenTab, capped })
   if (type === 'table') return jsx(TableSection, { section, src, capped })
   if (type === 'links') return jsx(LinksSection, { section, src, openExternal, capped })
   if (type === 'chart') return jsx(ChartSection, { section, src })
@@ -829,20 +832,23 @@ function DetailModal({ rest, boardId, detail, onClose, openExternal }) {
                 links.length > 0
                   ? jsxs('div', { style: { display: 'flex', flexDirection: 'column', gap: 4 }, children: [
                       jsx('div', { style: { fontSize: 11, color: C.tertiary, textTransform: 'uppercase', letterSpacing: '0.04em' }, children: 'Links' }),
-                      ...links.slice(0, 8).map((url, i) =>
-                        jsx('div', {
+                      ...links.slice(0, 8).map((l, i) => {
+                        const href = typeof l === 'string' ? l : (l && (l.url || '')) || ''
+                        const label = typeof l === 'string' ? shorten(l, 90) : (l && (l.label || l.url)) || href
+                        if (!href) return null
+                        return jsx('div', {
                           key: `dl-${i}`,
                           role: 'link',
                           tabIndex: 0,
-                          title: 'Open in browser',
-                          onClick: () => openExternal(url),
+                          title: href,
+                          onClick: () => openExternal(href),
                           onKeyDown: e => {
-                            if (e.key === 'Enter') openExternal(url)
+                            if (e.key === 'Enter') openExternal(href)
                           },
                           style: { fontSize: 12, color: C.accent, cursor: 'pointer', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', textDecoration: 'underline', textUnderlineOffset: 2 },
-                          children: url
+                          children: label
                         })
-                      )
+                      })
                     ] })
                   : null,
                 attachments.length > 0
@@ -980,8 +986,9 @@ function ItemDialog({ it, done, profile, onToggleDone, onClose, openExternal }) 
   })
 }
 
-function TabbedBody({ board, sources, openExternal, tab, setTab }) {
+function TabbedBody({ board, sources, openExternal, tab, setTab, rest, boardId }) {
   const [selected, setSelected] = useState(null)
+  const [detail, setDetail] = useState(null)
   const [done, setDone] = useState(readDone)
   const toggleDone = key => {
     const next = { ...done }
@@ -1024,10 +1031,11 @@ function TabbedBody({ board, sources, openExternal, tab, setTab }) {
         ] }),
         jsx('div', { key: 'b', style: { marginTop: 12 }, children: section.type === 'feed'
           ? jsx(FeedSection, { section, src, done, onSelect: setSelected, capped: false })
-          : jsx(SectionBody, { section, src, openExternal, capped: false }) })
+          : jsx(SectionBody, { section, src, openExternal, onOpenDetail: setDetail, onOpenTab: setTab, capped: false }) })
       ] }, `${tab}-${section.title}`)
     }) }),
-    jsx(ItemDialog, { key: 'dlg', it: selected, done, profile: board.agentProfile, onToggleDone: toggleDone, onClose: () => setSelected(null), openExternal })
+    jsx(ItemDialog, { key: 'dlg', it: selected, done, profile: board.agentProfile, onToggleDone: toggleDone, onClose: () => setSelected(null), openExternal }),
+    jsx(DetailModal, { key: 'detail', rest, boardId, detail, onClose: () => setDetail(null), openExternal })
   ] })
 }
 
@@ -1196,7 +1204,7 @@ function BoardPage({ rest, openExternal, boardId }) {
         })
       : null,
     tabbed
-      ? jsx(TabbedBody, { board, sources, openExternal, tab: activeTab, setTab })
+      ? jsx(TabbedBody, { board, sources, openExternal, tab: activeTab, setTab, rest, boardId })
       : ok && sections.length > 0
       ? jsx('div', {
           style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 400px), 1fr))', gap: 16, alignItems: 'stretch' },

@@ -34,7 +34,7 @@ UA = "Mozilla/5.0 Hermes Board"
 REPO_DEFAULT = "gaialab/fleets"
 COMPANY_REPO = "gaialab/company"
 WEB_DEFAULT = "https://gitea.gaialab.space"
-SNAPSHOT_VERSION = 5
+SNAPSHOT_VERSION = 6
 
 OPEN_TTL = int(os.environ.get("FLEETS_BOARD_OPEN_TTL", "120"))
 CLOSED_TTL = int(os.environ.get("FLEETS_BOARD_CLOSED_TTL", "600"))
@@ -883,6 +883,7 @@ def _derive(snap: dict) -> dict:
         "subtitle": (f"{len(gates)} gates · {len(blocked)} blocked · oldest waiting {_fmt(attention_oldest)}"
                      if n_needs else "nothing parked on a person"),
         "badge": need_status,
+        "tab": "needs",
     })
 
     stall_ratio = (len(stalled) / len(agent_work)) if agent_work else 0.0
@@ -898,6 +899,7 @@ def _derive(snap: dict) -> dict:
         "title": "Agent line",
         "subtitle": f"{len(working)} working · {len(stalled)} stalled ≥{STALL_HOURS:g}h ({severe} ≥1d) · {len(queued)} queued",
         "badge": agent_status,
+        "tab": "flight",
     })
 
     if pr_oldest_days >= 14:
@@ -911,6 +913,7 @@ def _derive(snap: dict) -> dict:
         "subtitle": (f"{len(pulls)} open · {pr_older_1d} older than 1d · {pr_stale} idle ≥1d · oldest {pr_oldest_days:.0f}d"
                      if pulls else "no open pull requests"),
         "badge": pr_status,
+        "tab": "flight",
     })
 
     if len(overdue_epics) >= 3 or worst_overdue >= 14:
@@ -924,6 +927,7 @@ def _derive(snap: dict) -> dict:
         "subtitle": (f"{len(epic_rows)} epics in flight · {len(overdue_epics)} past due · worst {worst_overdue}d late"
                      if overdue_epics else f"{len(epic_rows)} epics in flight · none past due"),
         "badge": epic_status,
+        "tab": "roadmap",
     })
 
     signals.append({"title": "Velocity", "subtitle": vel_reading, "badge": vel_status})
@@ -1097,7 +1101,13 @@ def _cmd_initiative(name: str) -> dict:
     gates_n = sum(1 for r in op if r.get("state") in GATE_STATES)
     blocked_n = by_state.get("blocked", 0)
     active = [r for r in op if r.get("state") in AGENT_STATES or r.get("state") == "queued"]
-    lines = [f"## {title}", ""]
+    url = ""
+    lid = (snap.get("label_ids") or {}).get(f"initiative/{name}")
+    if lid:
+        url = f"{web}/{repo}/issues?state=open&labels={lid}"
+    else:
+        url = f"{web}/{repo}/issues?state=open&q={urllib.parse.quote('label:' + 'initiative/' + name)}"
+    lines = [f"## {title}", "", f"[Open its {len(op)} open tickets on Gitea ↗]({url})", ""]
     lines.append(
         f"**Progress** {len(cl)} / {total} done ({pct}%) · **Open** {len(op)} · **Active** {len(active)} · "
         f"**Blocked** {blocked_n} · **At gates** {gates_n}"
@@ -1128,12 +1138,7 @@ def _cmd_initiative(name: str) -> dict:
         lines.append("### High-priority backlog")
         for r in high_backlog[:10]:
             lines.append(f"- #{r['number']} **{_short(r.get('title') or '', 90)}** — {r.get('kind') or 'issue'} · priority {r.get('priority')}")
-    links = []
-    lid = (snap.get("label_ids") or {}).get(f"initiative/{name}")
-    if lid:
-        links.append(f"{web}/{repo}/issues?state=open&labels={lid}")
-    else:
-        links.append(f"{web}/{repo}/issues?state=open&q={urllib.parse.quote('label:' + 'initiative/' + name)}")
+    links = [{"label": f"Open its {len(op)} open tickets on Gitea", "url": url}]
     return {"ok": True, "text": "\n".join(lines), "links": links, "from": f"{repo} · initiative/{name}"}
 
 
@@ -1161,7 +1166,9 @@ def _cmd_epic(mid: str) -> dict:
     blocked = [r for r in op if r.get("state") == "blocked"]
     gates_n = sum(1 for r in op if r.get("state") in GATE_STATES)
     active = [r for r in op if r.get("state") in AGENT_STATES or r.get("state") == "queued"]
-    lines = [f"## {ms.get('title') or ''}", ""]
+    ms_url = ms.get("url") or f"{web}/{repo}/milestone/{mid_s}"
+    tickets_url = f"{web}/{repo}/issues?state=open&milestone={mid_s}"
+    lines = [f"## {ms.get('title') or ''}", "", f"[Open milestone on Gitea ↗]({ms_url}) · [Open its {open_n} open tickets ↗]({tickets_url})", ""]
     lines.append(
         f"**Progress** {closed_n} / {total} done ({pct}%) · **Open** {open_n} · **Active** {len(active)} · "
         f"**Blocked** {len(blocked)} · **At gates** {gates_n}"
@@ -1190,7 +1197,10 @@ def _cmd_epic(mid: str) -> dict:
         lines.append("### Recently closed in this epic")
         for r in sorted(cl, key=lambda r: r.get("closed_at") or "", reverse=True)[:8]:
             lines.append(f"- #{r['number']} **{_short(r.get('title') or '', 90)}** — closed {_fmt(_age_sec(r.get('closed_at')))} ago")
-    links = [ms.get("url") or f"{web}/{repo}/milestone/{mid_s}", f"{web}/{repo}/issues?state=open&milestone={mid_s}"]
+    links = [
+        {"label": "Open milestone on Gitea", "url": ms_url},
+        {"label": f"Open its {open_n} open tickets on Gitea", "url": tickets_url},
+    ]
     return {"ok": True, "text": "\n".join(lines), "links": links, "from": f"{repo} · milestone #{mid_s}"}
 
 
@@ -1244,8 +1254,14 @@ def _cmd_issue(repo: str, number: str) -> dict:
         except Exception:
             pr = None
 
+    issue_url = it.get("html_url") or f"{web}/{repo}/issues/{num}"
     lines = []
     lines.append(f"**State** `{rec['state'] or 'none'}` · **Priority** {rec['priority'] or 'none'} · **Kind** {rec['kind'] or 'none'}")
+    if rec["state"] in GATE_STATES:
+        lines.append(f"**Waiting on you** · {rec['state']} — {GATE_MEANING.get(rec['state'], '')}. Check the PR and the ticket, then move it on.")
+    elif rec["state"] == "blocked":
+        lines.append("**Blocked** · the agent line cannot continue until someone unblocks this.")
+    lines.append(f"[Open #{num} on Gitea ↗]({issue_url})")
     meta_bits = []
     if rec.get("initiative"):
         meta_bits.append(f"**Initiative** {INITIATIVE_TITLES.get(rec['initiative'], rec['initiative'])}")
@@ -1289,11 +1305,11 @@ def _cmd_issue(repo: str, number: str) -> dict:
             stamp = when.strftime("%Y-%m-%d %H:%M") if when else ""
             text = _short(c.get("body") or "", 450)
             lines.append(f"- **{who}** · {stamp} — {text}")
-    links = [it.get("html_url") or f"{web}/{repo}/issues/{num}"]
+    links = [{"label": f"Open #{num} on Gitea", "url": issue_url}]
     if pr and pr.get("html_url"):
-        links.append(pr["html_url"])
+        links.append({"label": f"Open PR #{pr.get('number')} on Gitea", "url": pr["html_url"]})
     if (it.get("milestone") or {}).get("html_url"):
-        links.append(it["milestone"]["html_url"])
+        links.append({"label": "Open its epic on Gitea", "url": it["milestone"]["html_url"]})
     return {
         "ok": True,
         "text": "\n".join(lines),

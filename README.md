@@ -262,6 +262,7 @@ next-step actions (built by the Pera Ops agent; merged from its local variant):
   (`{label, prompt}`): pressing an action opens a new chat with that prompt
   pre-filled in the composer (`board.agentProfile` picks the profile; falls back
   to copying the prompt to the clipboard). Nothing is sent until Enter.
+- Tabbed boards also support `list` rows with `item.detail` — they open the same detail modal as non-tabbed boards (`detail.render: "markdown"` renders the body as markdown). `item.tab` names a row field whose value is a tab id: a row without a `url`/`detail` then jumps to that tab (signal rows on an overview tab pointing at the tab they summarise). `detail` links may be plain URL strings or `{label, url}` objects; both render as labelled links in the modal.
 - Tabbed boards use a page-like layout at full width (tabs bar → stats grid →
   responsive 2+ column sections); section headers reserve the subtitle line so
   titles align across columns whether or not a subtitle is set, and tabbed-page
