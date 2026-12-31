@@ -262,8 +262,13 @@ next-step actions (built by the Pera Ops agent; merged from its local variant):
   (`{label, prompt}`): pressing an action opens a new chat with that prompt
   pre-filled in the composer (`board.agentProfile` picks the profile; falls back
   to copying the prompt to the clipboard). Nothing is sent until Enter.
-- Tabbed boards use a page-like layout (tabs bar → stats grid → up to 2-column
-  sections, 1240px max width); feed lists inherit the same scroll cap as lists.
+- Tabbed boards use a page-like layout at full width (tabs bar → stats grid →
+  responsive 2+ column sections); section headers reserve the subtitle line so
+  titles align across columns whether or not a subtitle is set, and tabbed-page
+  sections are **not** internally scroll-capped — they run their full length and
+  the page scrolls (set `maxHeight` on a section to opt back into a scroller).
+  Card-grid (non-tabbed) boards keep the capped scrollers for equal-height
+  cards.
 
 ## Styling & typography options
 

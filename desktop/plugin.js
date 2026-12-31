@@ -61,6 +61,12 @@ const cardStyle = {
 // Layout wireframe: one spacing scale, one scroll height for section bodies.
 const SCROLL_MAX = { list: 340, table: 340, markdown: 320, links: 320 }
 const scrollCap = (section, kind) => Number(section && section.maxHeight) || SCROLL_MAX[kind] || 340
+// Card-grid boards cap section bodies (equal-height cards); page-like tabbed
+// boards let sections run full length unless the JSON sets an explicit maxHeight.
+const capProps = (section, kind, capped = true) => {
+  const max = capped === false ? Number(section && section.maxHeight) || 0 : scrollCap(section, kind)
+  return max ? { maxHeight: max, overflowY: 'auto', paddingRight: 4, marginRight: -4 } : {}
+}
 
 function fmtAge(sec) {
   const s = Math.max(0, Number(sec) || 0)
@@ -276,13 +282,13 @@ function Card({ title, subtitle, icon, right, children }) {
     style: { ...cardStyle, height: '100%', display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 },
     children: [
       jsxs('div', {
-        style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, minHeight: 30, flex: '0 0 auto' },
+        style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, minHeight: 34, flex: '0 0 auto' },
         children: [
           jsxs('div', { style: { display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }, children: [
             icon ? jsx(Codicon, { key: 'ic', name: icon, size: 13, style: { color: C.tertiary, flex: '0 0 auto' } }) : null,
             jsxs('div', { style: { minWidth: 0 }, children: [
-              jsx('div', { style: { fontSize: 11, fontWeight: 600, color: C.secondary, textTransform: 'uppercase', letterSpacing: '0.07em', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }, children: title }),
-              subtitle ? jsx('div', { style: { fontSize: 11.5, color: C.tertiary, marginTop: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }, children: subtitle }) : null
+              jsx('div', { style: { fontSize: 11, fontWeight: 600, color: C.secondary, textTransform: 'uppercase', letterSpacing: '0.07em', lineHeight: '14px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }, children: title }),
+              subtitle ? jsx('div', { style: { fontSize: 11.5, color: C.tertiary, marginTop: 2, lineHeight: '14px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }, children: subtitle }) : null
             ] })
           ] }),
           right || null
@@ -353,7 +359,7 @@ function Probes({ src }) {
   })
 }
 
-function ListSection({ section, src, openExternal, onOpenDetail }) {
+function ListSection({ section, src, openExternal, onOpenDetail, capped = true }) {
   if (!src) return emptyNote('No source configured.')
   if (!src.ok) return errorNote(src.error || 'source failed')
   const rows = pick(src.data, section.path)
@@ -364,7 +370,7 @@ function ListSection({ section, src, openExternal, onOpenDetail }) {
   const subParts = Array.isArray(map.subtitle) ? map.subtitle : map.subtitle ? [map.subtitle] : []
   const variants = map.badgeVariants || {}
   return jsx('div', {
-    style: { display: 'flex', flexDirection: 'column', maxHeight: scrollCap(section, 'list'), overflowY: 'auto', paddingRight: 4, marginRight: -4 },
+    style: { display: 'flex', flexDirection: 'column', ...capProps(section, 'list', capped) },
     children: rows.slice(0, limit).map((row, i) => {
       const title = display(pick(row, map.title || 'title'))
       const subtitle = subParts
@@ -427,7 +433,7 @@ function ListSection({ section, src, openExternal, onOpenDetail }) {
   })
 }
 
-function TableSection({ section, src }) {
+function TableSection({ section, src, capped = true }) {
   if (!src) return emptyNote('No source configured.')
   if (!src.ok) return errorNote(src.error || 'source failed')
   const rows = pick(src.data, section.path)
@@ -438,7 +444,7 @@ function TableSection({ section, src }) {
   if (rows.length === 0) return emptyNote(section.empty || 'Nothing to show.')
   const limit = Number(section.limit) || 25
   return jsx('div', {
-    style: { overflow: 'auto', maxHeight: scrollCap(section, 'table'), paddingRight: 4, marginRight: -4 },
+    style: { overflowX: 'auto', ...capProps(section, 'table', capped) },
     children: jsxs('table', {
       style: { borderCollapse: 'collapse', fontSize: 12.5, width: '100%' },
       children: [
@@ -480,7 +486,7 @@ function TableSection({ section, src }) {
   })
 }
 
-function MarkdownSection({ section, src, openExternal }) {
+function MarkdownSection({ section, src, openExternal, capped = true }) {
   if (!src) return emptyNote('No source configured.')
   if (!src.ok) return errorNote(src.error || 'source failed')
   let text = section.text || ''
@@ -494,12 +500,12 @@ function MarkdownSection({ section, src, openExternal }) {
   const limit = Number(section.maxChars) || 12000
   if (text.length > limit) text = `${text.slice(0, limit)}\n…`
   return jsx('div', {
-    style: { overflowY: 'auto', maxHeight: scrollCap(section, 'markdown'), paddingRight: 4, marginRight: -4 },
+    style: capProps(section, 'markdown', capped),
     children: jsx(Markdown, { text: text || '', openExternal })
   })
 }
 
-function LinksSection({ section, src, openExternal }) {
+function LinksSection({ section, src, openExternal, capped = true }) {
   let items = section.items
   if (!Array.isArray(items) && src && src.ok) {
     const picked = pick(src.data, section.path)
@@ -510,7 +516,7 @@ function LinksSection({ section, src, openExternal }) {
     return err ? errorNote(err) : emptyNote('No links.')
   }
   return jsx('div', {
-    style: { display: 'flex', flexDirection: 'column', maxHeight: scrollCap(section, 'links'), overflowY: 'auto', paddingRight: 4, marginRight: -4 },
+    style: { display: 'flex', flexDirection: 'column', ...capProps(section, 'links', capped) },
     children: items.map((it, i) =>
       jsx(HoverRow, {
         onActivate: () => openExternal(it.url),
@@ -740,14 +746,14 @@ function ChartSection({ section, src }) {
   return jsx('div', { style: { flex: '1 1 auto', minHeight: 0, display: 'flex', alignItems: 'center', width: '100%' }, children: chart })
 }
 
-function SectionBody({ section, src, openExternal, onOpenDetail }) {
+function SectionBody({ section, src, openExternal, onOpenDetail, capped = true }) {
   const type = String(section.type || 'markdown').toLowerCase()
   if (type === 'probes') return jsx(Probes, { src })
-  if (type === 'list') return jsx(ListSection, { section, src, openExternal, onOpenDetail })
-  if (type === 'table') return jsx(TableSection, { section, src })
-  if (type === 'links') return jsx(LinksSection, { section, src, openExternal })
+  if (type === 'list') return jsx(ListSection, { section, src, openExternal, onOpenDetail, capped })
+  if (type === 'table') return jsx(TableSection, { section, src, capped })
+  if (type === 'links') return jsx(LinksSection, { section, src, openExternal, capped })
   if (type === 'chart') return jsx(ChartSection, { section, src })
-  return jsx(MarkdownSection, { section, src, openExternal })
+  return jsx(MarkdownSection, { section, src, openExternal, capped })
 }
 
 function DetailModal({ rest, boardId, detail, onClose, openExternal }) {
@@ -900,7 +906,7 @@ function FeedItem({ it, done, onOpen }) {
   })
 }
 
-function FeedSection({ section, src, done, onSelect }) {
+function FeedSection({ section, src, done, onSelect, capped = true }) {
   const [showDone, setShowDone] = useState(false)
   if (!src) return emptyNote('No source configured.')
   if (!src.ok) return errorNote(src.error || 'source failed')
@@ -908,7 +914,7 @@ function FeedSection({ section, src, done, onSelect }) {
   if (!Array.isArray(rows) || rows.length === 0) return emptyNote(section.empty || 'Nothing to show.')
   const isDone = it => it.dismissable && done[it.key]
   const hidden = rows.filter(isDone).length
-  return jsxs('div', { style: { display: 'flex', flexDirection: 'column', gap: 8, maxHeight: scrollCap(section, 'list'), overflowY: 'auto', paddingRight: 4 }, children: [
+  return jsxs('div', { style: { display: 'flex', flexDirection: 'column', gap: 8, ...capProps(section, 'list', capped) }, children: [
     ...rows.filter(it => showDone || !isDone(it)).map(it => jsx(FeedItem, { it, done: isDone(it), onOpen: () => onSelect(it) }, it.key)),
     hidden
       ? jsx('button', { key: 'more', type: 'button', onClick: () => setShowDone(!showDone), style: { alignSelf: 'flex-start', background: 'none', border: 'none', padding: 0, cursor: 'pointer', font: 'inherit', fontSize: 12, color: C.tertiary }, children: showDone ? 'Hide done' : `Show ${hidden} done` })
@@ -994,7 +1000,7 @@ function TabbedBody({ board, sources, openExternal, tab, setTab }) {
     return Array.isArray(rows) ? rows.filter(it => !(it.dismissable && done[it.key])).length : pick(src.data, t.countPath)
   }
   const sections = (board.sections || []).filter(s => s.tab === tab)
-  return jsxs('div', { style: { maxWidth: 1240 }, children: [
+  return jsxs('div', { style: { width: '100%' }, children: [
     jsx('div', { key: 'tabs', role: 'tablist', style: { display: 'flex', gap: 4, borderBottom: `1px solid ${C.stroke}`, margin: '8px 0 24px', overflowX: 'auto' }, children: board.tabs.map(t => {
       const n = count(t)
       const active = t.id === tab
@@ -1007,11 +1013,13 @@ function TabbedBody({ board, sources, openExternal, tab, setTab }) {
     jsx('div', { key: 'grid', style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(440px, 100%), 1fr))', columnGap: 28, rowGap: 36, alignItems: 'start' }, children: sections.map(section => {
       const src = sources[section.source]
       return jsxs('section', { style: { minWidth: 0, gridColumn: section.wide ? '1 / -1' : undefined }, children: [
-        jsx('div', { key: 'h', style: { fontSize: 15, fontWeight: 640, color: C.primary }, children: section.title }),
-        section.subtitle ? jsx('div', { key: 's', style: { fontSize: 12, color: C.tertiary, marginTop: 2 }, children: section.subtitle }) : null,
+        jsxs('div', { key: 'hd', style: { display: 'flex', flexDirection: 'column', minHeight: 42 }, children: [
+          jsx('div', { key: 'h', style: { fontSize: 15, fontWeight: 640, color: C.primary, lineHeight: '20px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }, children: section.title }),
+          jsx('div', { key: 's', style: { fontSize: 12, color: C.tertiary, marginTop: 2, lineHeight: '16px', minHeight: 16, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }, children: section.subtitle || '' })
+        ] }),
         jsx('div', { key: 'b', style: { marginTop: 12 }, children: section.type === 'feed'
-          ? jsx(FeedSection, { section, src, done, onSelect: setSelected })
-          : jsx(SectionBody, { section, src, openExternal }) })
+          ? jsx(FeedSection, { section, src, done, onSelect: setSelected, capped: false })
+          : jsx(SectionBody, { section, src, openExternal, capped: false }) })
       ] }, `${tab}-${section.title}`)
     }) }),
     jsx(ItemDialog, { key: 'dlg', it: selected, done, profile: board.agentProfile, onToggleDone: toggleDone, onClose: () => setSelected(null), openExternal })
@@ -1161,8 +1169,7 @@ function BoardPage({ rest, openExternal, boardId }) {
             gridTemplateColumns: tabbed ? 'repeat(auto-fit, minmax(150px, 1fr))' : 'repeat(auto-fit, minmax(165px, 1fr))',
             gap: 12,
             marginBottom: 16,
-            alignItems: 'stretch',
-            ...(tabbed ? { maxWidth: 1240 } : {})
+            alignItems: 'stretch'
           },
           children: stats.map((s, i) => {
             const src = s.source ? sources[s.source] : null
