@@ -636,6 +636,24 @@ function LinksSection({ section, src, openExternal, capped = true }) {
   })
 }
 
+// Exact child-row alignment in the sidebar. The nav row is: 8px padding +
+// 16px icon (size-4) + 8px gap + title, so each nesting level is 24px (1.5rem).
+// Injecting our own classes (via the codicon name suffix) indents the whole
+// 16px icon box, keeping the icon→title gap identical to the VM row.
+let boardStylesDone = false
+function ensureBoardStyles() {
+  if (boardStylesDone) return
+  boardStylesDone = true
+  try {
+    if (typeof document === 'undefined' || !document.head) return
+    if (document.getElementById('hermes-boards-nav-style')) return
+    const style = document.createElement('style')
+    style.id = 'hermes-boards-nav-style'
+    style.textContent = '.hb-i1{margin-left:1.5rem!important}.hb-i2{margin-left:3rem!important}'
+    document.head.appendChild(style)
+  } catch (err) {}
+}
+
 const COLLAPSED_KEY = 'boards.collapsedGroups'
 
 function readCollapsed() {
@@ -1846,6 +1864,7 @@ export default {
   id: ID,
   name: 'Boards',
   register(ctx) {
+    ensureBoardStyles()
     const rest = (path, opts) => ctx.rest(path, opts)
     const openExternal = url => {
       try {
@@ -1969,7 +1988,7 @@ export default {
           if (hierarchy && multiAgent) {
             const agId = `board-ag-${gslug}-${aslug}`
             add(`ag-${gslug}-${aslug}`, [
-              { id: agId, area: SIDEBAR_NAV_AREA, order: order++, data: { path: '/boards', label: a.handle, codicon: 'account ml-3.5 pl-1.5' } }
+              { id: agId, area: SIDEBAR_NAV_AREA, order: order++, data: { path: '/boards', label: a.handle, codicon: 'account hb-i1' } }
             ])
             if (collapsed) hidden.push(`${ID}:${agId}`)
           }
@@ -1984,7 +2003,7 @@ export default {
             // agent sit where the agent title starts (~2.5rem). The icon→title
             // gap is the row's own gap, so a board title reads exactly like a
             // VM title, just pushed right.
-            const iconIndent = hierarchy ? (multiAgent ? ' ml-3.5 pl-7' : ' ml-3.5 pl-1.5') : ''
+            const iconIndent = hierarchy ? (multiAgent ? ' hb-i2' : ' hb-i1') : ''
             const navId = `board-nav-${gslug}-${aslug}-${bslug}`
             add(`board-${gslug}-${aslug}-${bslug}`, [
               { id: navId, area: SIDEBAR_NAV_AREA, order: order++, data: { path: routePath, label, codicon: `${icon}${iconIndent}` } },

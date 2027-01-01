@@ -345,13 +345,14 @@ The sidebar nav API is flat (`label`, `codicon`, `path`, `tier`), but the icon
 is rendered through `<Codicon name={codicon} />` whose class list is
 `codicon-${name} <className>` — so passing a codicon string with trailing app
 utility classes renders the icon with that margin/padding. The plugin indents
-icons by depth (no tree characters in labels) so child ICONS sit where the
-parent TITLE starts and titles share the VM row's icon→title gap: group header
-`server` (no offset), agent sub-header `account ml-3.5 pl-1.5` (~1.25rem),
-boards under a single-agent group `ml-3.5 pl-1.5` (~1.25rem, aligned with the
-VM title) and boards under an agent branch `ml-3.5 pl-7` (~2.6rem, aligned with
-the agent title). `ml-*`/`pl-*` are real Tailwind utilities in the app CSS; if
-a future app drops them the offsets degrade to zero without breaking anything.
+icons by depth (no tree characters in labels). The nav row is `8px padding +
+16px icon (size-4) + 8px gap + title`, so one level is exactly 24px: the plugin
+injects a tiny `<style id="hermes-boards-nav-style">` with `.hb-i1 { margin-left:
+1.5rem }` and `.hb-i2 { margin-left: 3rem }`, and suffixes the codicon name
+(`"pulse hb-i2"`) so the whole 16px icon box shifts while the icon→title gap
+stays the VM row's. Group header `server` (no offset); agent sub-header and
+boards under a single-agent group `… hb-i1` (icon sits at the VM title's x);
+boards under an agent branch `… hb-i2` (icon sits at the agent title's x).
 No Desktop app patch is required.
 
 ## Styling & typography options
