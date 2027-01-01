@@ -315,9 +315,12 @@ each agent's `/boards?agent=<profile>` through the Desktop API bridge
 (scoped boards to the agents listed in `agents`; unscoped boards to the
 `default` agent of that connection), and registers:
 
-- a group header row per connection (VM/host label, `server` icon),
-- an agent sub-header row when a connection has boards for more than one agent,
-- one indented board row per board, whose route
+- a group header row per connection (`▾ Hermes VM`, `server` icon),
+- an agent sub-header row when a connection has boards for more than one agent
+  (`├─ default` / `└─ portavia`, `account` icon),
+- one tree-labelled board row per board (`│  └─ Portavia Ops`, board icon —
+  tree connectors show depth because the sidebar nav API is flat and has no
+  per-row padding control), whose route
   `/boards/v/<connectionId>/<profile>/<boardId>` loads the board (and its edit /
   delete / detail actions) from that agent's backend — regardless of which agent
   is focused. Unscoped single-source setups keep the plain `/boards/<id>` route.

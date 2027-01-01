@@ -1899,24 +1899,33 @@ export default {
         const gslug = slugifyKey(g.connectionId || g.label || 'local')
         if (hierarchy) {
           add(`grp-${gslug}`, [
-            { id: `board-grp-${gslug}`, area: SIDEBAR_NAV_AREA, order: order++, data: { path: '/boards', label: g.label, codicon: 'server' } }
+            { id: `board-grp-${gslug}`, area: SIDEBAR_NAV_AREA, order: order++, data: { path: '/boards', label: `▾ ${g.label}`, codicon: 'server' } }
           ])
         }
         const multiAgent = g.agents.length > 1
-        for (const a of g.agents) {
+        for (let ai = 0; ai < g.agents.length; ai++) {
+          const a = g.agents[ai]
+          const aLast = ai === g.agents.length - 1
           const aslug = slugifyKey(a.agent)
           if (hierarchy && multiAgent) {
             add(`ag-${gslug}-${aslug}`, [
-              { id: `board-ag-${gslug}-${aslug}`, area: SIDEBAR_NAV_AREA, order: order++, data: { path: '/boards', label: `\u00A0\u00A0${a.handle}`, codicon: 'account' } }
+              { id: `board-ag-${gslug}-${aslug}`, area: SIDEBAR_NAV_AREA, order: order++, data: { path: '/boards', label: `${aLast ? '└─' : '├─'} ${a.handle}`, codicon: 'account' } }
             ])
           }
           const target = { connectionId: g.connectionId, routeProfile: a.target.routeProfile, agent: a.agent, label: g.label, handle: a.handle }
-          for (const b of a.boards) {
+          for (let bi = 0; bi < a.boards.length; bi++) {
+            const b = a.boards[bi]
+            const bLast = bi === a.boards.length - 1
             const bslug = slugifyKey(b.id)
             const routePath = routeForBoard(target, b.id)
-            const indent = hierarchy ? (multiAgent ? '\u00A0\u00A0\u00A0\u00A0' : '\u00A0\u00A0') : ''
+            let label = b.title || b.id
+            if (hierarchy && multiAgent) {
+              label = `${aLast ? '\u00A0\u00A0\u00A0' : '│\u00A0\u00A0'}${bLast ? '└─' : '├─'} ${label}`
+            } else if (hierarchy) {
+              label = `${bLast ? '└─' : '├─'} ${label}`
+            }
             add(`board-${gslug}-${aslug}-${bslug}`, [
-              { id: `board-nav-${gslug}-${aslug}-${bslug}`, area: SIDEBAR_NAV_AREA, order: order++, data: { path: routePath, label: `${indent}${b.title || b.id}`, codicon: b.icon || 'dashboard' } },
+              { id: `board-nav-${gslug}-${aslug}-${bslug}`, area: SIDEBAR_NAV_AREA, order: order++, data: { path: routePath, label, codicon: b.icon || 'dashboard' } },
               { id: `board-page-${gslug}-${aslug}-${bslug}`, area: ROUTES_AREA, data: { path: routePath }, render: () => jsx(BoardPage, { rest, openExternal, boardId: b.id, target }) },
               {
                 id: `board-cmd-${gslug}-${aslug}-${bslug}`,
