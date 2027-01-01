@@ -678,7 +678,10 @@ async function callPluginApi(target, rest, path, opts = {}) {
     try {
       return await window.hermesDesktop.api(request)
     } catch (err) {
-      if (target.strict) throw err
+      // NEVER fall back to the focused agent's ctx.rest here: that would answer
+      // for the wrong VM (e.g. a device without the plugin would show the
+      // focused remote's boards and duplicate every row). Fail this target.
+      return { ok: false, error: (err && err.message) || String(err), __targetError: true }
     }
   }
   return rest(path, opts)

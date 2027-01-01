@@ -325,7 +325,11 @@ each agent's `/boards?agent=<profile>` through the Desktop API bridge
   headings and agent sub-headings.
 
 Roster rows without a Desktop bridge (e.g. browser Webapp) fall back to the
-focused agent's boards, so single-source installs behave as before.
+focused agent's boards, so single-source installs behave as before. When the
+bridge IS present, a target that errors (e.g. “This device” has no Boards
+backend installed) fails that row **instead of** falling back to `ctx.rest` —
+otherwise a device with no plugin would mirror the focused remote's boards and
+duplicate every row.
 
 ## Styling & typography options
 
