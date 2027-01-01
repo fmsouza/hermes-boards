@@ -4,7 +4,7 @@
   "description": "development roadmap \u2014 open tickets and progression by epic in fred/lightcraft-mobile",
   "icon": "rocket",
   "order": 45,
-  "refreshSeconds": 120,
+  "refreshSeconds": 60,
   "sources": {
     "overview": {
       "type": "command",

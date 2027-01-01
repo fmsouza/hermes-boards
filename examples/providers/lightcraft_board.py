@@ -260,13 +260,12 @@ def _spawn_refresh() -> None:
 
 
 def _cached_snapshot() -> dict:
-    """Return the cached snapshot even if slightly stale, refreshing in the background."""
+    """Return the cached snapshot, or fetch synchronously when it is stale."""
     cache = _load_cache()
     if cache and cache.get("version") == SNAPSHOT_VERSION and cache.get("derived"):
-        if time.time() - float(cache.get("built_ts") or 0) >= OPEN_TTL:
-            _spawn_refresh()
-        return cache
-    return _snapshot()
+        if time.time() - float(cache.get("built_ts") or 0) < OPEN_TTL:
+            return cache
+    return _snapshot(force=True)
 
 
 def _try(label: str, fn, errors: list[str]):
@@ -793,7 +792,15 @@ def _cmd_issue(repo: str, number: str) -> dict:
 # ───────────────────────────── cli ─────────────────────────────
 
 def _overview() -> dict:
-    snap = _cached_snapshot()
+    # The board plugin caches this source for refreshSeconds and clears it on
+    # the Refresh button, so every overview call must see Gitea as it is now.
+    try:
+        snap = _snapshot(force=True)
+    except Exception:
+        snap = _load_cache() or _snapshot(force=True)
+    if snap.get("built_ts"):
+        snap["built_ts"] = time.time()
+        _save_cache(snap)
     return {
         "ok": True,
         "generated_at": _now().isoformat(),
