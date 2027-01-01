@@ -319,7 +319,10 @@ each agent's `/boards?agent=<profile>` through the Desktop API bridge
   (`Hermes VM  ▾` / `Hermes VM  ▸`, `server` icon) — clicking the row toggles
   that VM's rows (state persisted in `localStorage` `boards.collapsedGroups`;
   the header contributes a tiny `/boards/group/<slug>` route that flips the
-  state and returns to the Boards index),
+  state and returns to the Boards index). Collapse is applied **instantly**
+  from the last fetched board list (no re-fetch) and hides rows through a
+  `sidebarNav.prefs` `hide` contribution — rows keep their registration
+  order/position, so expanding never appends a sublist at the end of the rail,
 - an agent sub-header row when a connection has boards for more than one agent
   (`default` / `portavia`, `account` icon),
 - one board row per board (plain title, board icon), whose route
@@ -342,11 +345,14 @@ The sidebar nav API is flat (`label`, `codicon`, `path`, `tier`), but the icon
 is rendered through `<Codicon name={codicon} />` whose class list is
 `codicon-${name} <className>` — so passing a codicon string with trailing app
 utility classes renders the icon with that margin/padding. The plugin indents
-icons by depth (no tree characters in labels): group header `server` (no
-offset), agent sub-header `account ml-3`, boards `ml-3 pl-1.5` under a
-single-agent group and `ml-3 pl-3` under an agent branch. `ml-*`/`pl-*` are
-real Tailwind utilities in the app CSS; if a future app drops them the offsets
-degrade to zero without breaking anything. No Desktop app patch is required.
+icons by depth (no tree characters in labels) so child ICONS sit where the
+parent TITLE starts and titles share the VM row's icon→title gap: group header
+`server` (no offset), agent sub-header `account ml-3.5 pl-1.5` (~1.25rem),
+boards under a single-agent group `ml-3.5 pl-1.5` (~1.25rem, aligned with the
+VM title) and boards under an agent branch `ml-3.5 pl-7` (~2.6rem, aligned with
+the agent title). `ml-*`/`pl-*` are real Tailwind utilities in the app CSS; if
+a future app drops them the offsets degrade to zero without breaking anything.
+No Desktop app patch is required.
 
 ## Styling & typography options
 

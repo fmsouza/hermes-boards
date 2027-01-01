@@ -49,6 +49,7 @@ const C = {
 }
 
 let refreshBoardNav = () => {}
+let relayoutNow = () => {}
 
 const cardStyle = {
   border: `1px solid ${C.stroke}`,
@@ -656,11 +657,16 @@ function toggleCollapsed(groupSlug) {
 
 /** Route target for a VM/host group header row: clicking it toggles that
  *  group's collapse state (persisted) and returns to the Boards index. */
+let lastGroupToggle = { slug: '', at: 0 }
+
 function ToggleGroupPage({ groupSlug }) {
   useEffect(() => {
+    const now = Date.now()
+    if (lastGroupToggle.slug === groupSlug && now - lastGroupToggle.at < 350) return
+    lastGroupToggle = { slug: groupSlug, at: now }
     toggleCollapsed(groupSlug)
     try {
-      refreshBoardNav()
+      relayoutNow()
     } catch (err) {}
     host.navigate('/boards')
   }, [groupSlug])
@@ -1879,23 +1885,137 @@ export default {
     // sidebar shows which boards belong to which source. Each board route
     // carries its (connection, profile, board) so it loads from the right
     // backend regardless of which agent is focused.
-    const have = new Map() // row key -> disposers (removed rows leave the rail)
+    const have = new Map() // row key -> disposers
+    const rowLabels = new Map() // row key -> label currently registered (arrow updates)
     const removeRow = key => {
       const disposers = have.get(key)
       if (!disposers) return
       have.delete(key)
+      rowLabels.delete(key)
       for (const dispose of disposers) {
         try {
           dispose()
         } catch (err) {}
       }
     }
-    const addRow = (key, items) => {
-      if (have.has(key)) return
+    const addRow = (key, items, label) => {
+      if (have.has(key)) {
+        if (label === undefined || rowLabels.get(key) === label) return
+        removeRow(key) // label changed (collapse arrow): re-register at the same order slot
+      }
       try {
         have.set(key, items.map(c => ctx.register(c)))
+        if (label !== undefined) rowLabels.set(key, label)
       } catch (err) {}
     }
+    // Collapse hides rows through a sidebarNav.prefs contribution instead of
+    // unregistering them: rows keep their registration order/position in the
+    // rail, so expanding never appends a sublist at the end.
+    let prefDispose = null
+    let hiddenSig = ''
+    const setHiddenRows = ids => {
+      const sig = ids.slice().sort().join(',')
+      if (sig === hiddenSig) return
+      hiddenSig = sig
+      if (prefDispose) {
+        try {
+          prefDispose()
+        } catch (err) {}
+        prefDispose = null
+      }
+      if (ids.length) {
+        try {
+          prefDispose = ctx.register({ id: 'collapse-hide', area: 'sidebarNav.prefs', order: 5, data: { hide: ids } })
+        } catch (err) {
+          prefDispose = null
+        }
+      }
+    }
+    let lastVisible = []
+    const renderVisibleRows = visible => {
+      lastVisible = visible
+      const hierarchy = visible.length > 1 || (visible.length === 1 && visible[0].agents.length > 1)
+      const collapsedMap = readCollapsed()
+      const curAgent = currentAgent()
+      let curConn = null
+      try {
+        curConn = host.activeConnectionId ? host.activeConnectionId() : null
+      } catch (err) {}
+      const desired = new Set()
+      const hidden = []
+      let order = 210
+      const add = (key, items, label) => {
+        desired.add(key)
+        addRow(key, items, label)
+      }
+      for (const g of visible) {
+        const gslug = slugifyKey(g.connectionId || g.label || 'local')
+        const collapsed = Boolean(hierarchy && collapsedMap[gslug])
+        if (hierarchy) {
+          const label = `${g.label}  ${collapsed ? '▸' : '▾'}`
+          add(
+            `grp-${gslug}`,
+            [
+              { id: `board-grp-${gslug}`, area: SIDEBAR_NAV_AREA, order: order, data: { path: `/boards/group/${encodeURIComponent(gslug)}`, label, codicon: 'server' } },
+              { id: `board-grp-toggle-${gslug}`, area: ROUTES_AREA, data: { path: `/boards/group/${encodeURIComponent(gslug)}` }, render: () => jsx(ToggleGroupPage, { groupSlug: gslug }) }
+            ],
+            label
+          )
+          order++
+        }
+        const multiAgent = g.agents.length > 1
+        for (const a of g.agents) {
+          const aslug = slugifyKey(a.agent)
+          if (hierarchy && multiAgent) {
+            const agId = `board-ag-${gslug}-${aslug}`
+            add(`ag-${gslug}-${aslug}`, [
+              { id: agId, area: SIDEBAR_NAV_AREA, order: order++, data: { path: '/boards', label: a.handle, codicon: 'account ml-3.5 pl-1.5' } }
+            ])
+            if (collapsed) hidden.push(`${ID}:${agId}`)
+          }
+          const target = { connectionId: g.connectionId, routeProfile: a.target.routeProfile, agent: a.agent, label: g.label, handle: a.handle }
+          for (const b of a.boards) {
+            const bslug = slugifyKey(b.id)
+            const routePath = routeForBoard(target, b.id)
+            const label = b.title || b.id
+            const icon = b.icon || 'dashboard'
+            // VM row = icon + gap + title. Child rows are shifted so their ICON
+            // sits where the parent TITLE starts (~1.25rem); boards under an
+            // agent sit where the agent title starts (~2.5rem). The icon→title
+            // gap is the row's own gap, so a board title reads exactly like a
+            // VM title, just pushed right.
+            const iconIndent = hierarchy ? (multiAgent ? ' ml-3.5 pl-7' : ' ml-3.5 pl-1.5') : ''
+            const navId = `board-nav-${gslug}-${aslug}-${bslug}`
+            add(`board-${gslug}-${aslug}-${bslug}`, [
+              { id: navId, area: SIDEBAR_NAV_AREA, order: order++, data: { path: routePath, label, codicon: `${icon}${iconIndent}` } },
+              { id: `board-page-${gslug}-${aslug}-${bslug}`, area: ROUTES_AREA, data: { path: routePath }, render: () => jsx(BoardPage, { rest, openExternal, boardId: b.id, target }) },
+              {
+                id: `board-cmd-${gslug}-${aslug}-${bslug}`,
+                area: PALETTE_AREA,
+                data: {
+                  id: `boards.open.${gslug}.${aslug}.${b.id}`,
+                  label: `Open board: ${b.title || b.id} (${g.label}${multiAgent ? ' · ' + a.handle : ''})`,
+                  keywords: ['board', 'boards', b.id, b.title || '', g.label, a.handle],
+                  run: () => host.navigate(routePath)
+                }
+              }
+            ])
+            if (collapsed) hidden.push(`${ID}:${navId}`)
+            const isCurrent = (!g.connectionId || g.connectionId === curConn) && a.target.routeProfile === curAgent
+            if (isCurrent && !hierarchy) {
+              add(`legacy-${bslug}`, [
+                { id: `board-legacy-${bslug}`, area: ROUTES_AREA, data: { path: `/boards/${b.id}` }, render: () => jsx(BoardPage, { rest, openExternal, boardId: b.id }) }
+              ])
+            }
+          }
+        }
+      }
+      setHiddenRows(hidden)
+      for (const key of [...have.keys()]) {
+        if (!desired.has(key)) removeRow(key)
+      }
+    }
+    relayoutNow = () => renderVisibleRows(lastVisible)
     let syncSeq = 0
     const syncBoards = async attempt => {
       const seq = ++syncSeq
@@ -1915,76 +2035,7 @@ export default {
         if (attempt < 8) ctx.setTimeout(() => syncBoards(attempt + 1), Math.min(15000, 1500 * (attempt + 1)))
         return
       }
-      const hierarchy = visible.length > 1 || (visible.length === 1 && visible[0].agents.length > 1)
-      const curAgent = currentAgent()
-      let curConn = null
-      try {
-        curConn = host.activeConnectionId ? host.activeConnectionId() : null
-      } catch (err) {}
-      const desired = new Set()
-      let order = 210
-      const add = (key, items) => {
-        desired.add(key)
-        addRow(key, items)
-      }
-      const collapsedMap = readCollapsed()
-      for (const g of visible) {
-        const gslug = slugifyKey(g.connectionId || g.label || 'local')
-        const collapsed = Boolean(hierarchy && collapsedMap[gslug])
-        if (hierarchy) {
-          add(`grp-${gslug}`, [
-            { id: `board-grp-${gslug}`, area: SIDEBAR_NAV_AREA, order: order++, data: { path: `/boards/group/${encodeURIComponent(gslug)}`, label: `${g.label}  ${collapsed ? '▸' : '▾'}`, codicon: 'server' } },
-            { id: `board-grp-toggle-${gslug}`, area: ROUTES_AREA, data: { path: `/boards/group/${encodeURIComponent(gslug)}` }, render: () => jsx(ToggleGroupPage, { groupSlug: gslug }) }
-          ])
-        }
-        if (collapsed) continue
-        const multiAgent = g.agents.length > 1
-        for (let ai = 0; ai < g.agents.length; ai++) {
-          const a = g.agents[ai]
-          const aslug = slugifyKey(a.agent)
-          if (hierarchy && multiAgent) {
-            add(`ag-${gslug}-${aslug}`, [
-              { id: `board-ag-${gslug}-${aslug}`, area: SIDEBAR_NAV_AREA, order: order++, data: { path: '/boards', label: a.handle, codicon: 'account ml-3' } }
-            ])
-          }
-          const target = { connectionId: g.connectionId, routeProfile: a.target.routeProfile, agent: a.agent, label: g.label, handle: a.handle }
-          for (const b of a.boards) {
-            const bslug = slugifyKey(b.id)
-            const routePath = routeForBoard(target, b.id)
-            const label = b.title || b.id
-            // Icon indentation: the sidebar nav API has no padding field, but the
-            // icon is rendered through <Codicon name=…> whose class list is
-            // `codicon-${name} ${className}` — a space in the name appends app
-            // utility classes, so the icon itself shifts right per depth level
-            // (ml-3 + pl-* are real utilities in the app CSS).
-            const icon = b.icon || 'dashboard'
-            const iconIndent = hierarchy ? (multiAgent ? ' ml-3 pl-3' : ' ml-3 pl-1.5') : ''
-            add(`board-${gslug}-${aslug}-${bslug}`, [
-              { id: `board-nav-${gslug}-${aslug}-${bslug}`, area: SIDEBAR_NAV_AREA, order: order++, data: { path: routePath, label, codicon: `${icon}${iconIndent}` } },
-              { id: `board-page-${gslug}-${aslug}-${bslug}`, area: ROUTES_AREA, data: { path: routePath }, render: () => jsx(BoardPage, { rest, openExternal, boardId: b.id, target }) },
-              {
-                id: `board-cmd-${gslug}-${aslug}-${bslug}`,
-                area: PALETTE_AREA,
-                data: {
-                  id: `boards.open.${gslug}.${aslug}.${b.id}`,
-                  label: `Open board: ${b.title || b.id} (${g.label}${multiAgent ? ' · ' + a.handle : ''})`,
-                  keywords: ['board', 'boards', b.id, b.title || '', g.label, a.handle],
-                  run: () => host.navigate(routePath)
-                }
-              }
-            ])
-            const isCurrent = (!g.connectionId || g.connectionId === curConn) && a.target.routeProfile === curAgent
-            if (isCurrent && !hierarchy) {
-              add(`legacy-${bslug}`, [
-                { id: `board-legacy-${bslug}`, area: ROUTES_AREA, data: { path: `/boards/${b.id}` }, render: () => jsx(BoardPage, { rest, openExternal, boardId: b.id }) }
-              ])
-            }
-          }
-        }
-      }
-      for (const key of [...have.keys()]) {
-        if (!desired.has(key)) removeRow(key)
-      }
+      renderVisibleRows(visible)
     }
     refreshBoardNav = () => {
       syncBoards(99)
