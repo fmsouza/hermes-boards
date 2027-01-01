@@ -1965,7 +1965,9 @@ export default {
     let lastVisible = []
     const renderVisibleRows = visible => {
       lastVisible = visible
-      const hierarchy = visible.length > 1 || (visible.length === 1 && visible[0].agents.length > 1)
+      // Always group under the host header (even for a single local host, as on the Webapp)
+      // so the hierarchy/collapse behaves the same on Desktop and Web.
+      const hierarchy = visible.length > 0
       const collapsedMap = readCollapsed()
       const curAgent = currentAgent()
       let curConn = null
