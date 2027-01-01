@@ -659,6 +659,101 @@ function withAgent(url, agent) {
   return `${url}${url.includes('?') ? '&' : '?'}agent=${encodeURIComponent(agent)}`
 }
 
+function slugifyKey(text) {
+  return String(text || '').replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'x'
+}
+
+function routeForBoard(target, boardId) {
+  if (!target) return `/boards/${boardId}`
+  return `/boards/v/${encodeURIComponent(target.connectionId || 'local')}/${encodeURIComponent(target.routeProfile || 'default')}/${encodeURIComponent(boardId)}`
+}
+
+async function callPluginApi(target, rest, path, opts = {}) {
+  const canBridge = typeof window !== 'undefined' && window.hermesDesktop && typeof window.hermesDesktop.api === 'function'
+  if (target && canBridge && (target.connectionId || target.routeProfile)) {
+    const request = { path: `/api/plugins/boards${path}`, method: opts.method || 'GET' }
+    if (opts.body !== undefined) request.body = opts.body
+    if (target.connectionId) request.connectionId = target.connectionId
+    if (target.routeProfile) request.profile = target.routeProfile
+    try {
+      return await window.hermesDesktop.api(request)
+    } catch (err) {
+      if (target.strict) throw err
+    }
+  }
+  return rest(path, opts)
+}
+
+function targetApi(target, rest, fallbackAgent) {
+  const agent = target ? target.agent : fallbackAgent || currentAgent()
+  return (path, opts) => callPluginApi(target || null, rest, withAgent(path, agent), opts)
+}
+
+async function discoverTargets() {
+  try {
+    if (host.agents && typeof host.agents === 'function') {
+      const roster = await host.agents()
+      const rows = (roster && roster.agents) || []
+      if (rows.length) {
+        return rows.map(a => ({
+          connectionId: a.connectionId || '',
+          label: a.connectionLabel || a.connectionId || '',
+          routeProfile: a.profile || 'default',
+          agent: a.targetProfile || a.profile || 'default',
+          handle: a.handle || a.profile || 'default',
+          kind: a.connectionKind || ''
+        }))
+      }
+    }
+  } catch (err) {}
+  const cur = currentAgent() || 'default'
+  return [{ connectionId: '', label: '', routeProfile: cur, agent: cur, handle: cur, kind: '' }]
+}
+
+async function collectAllBoards(rest) {
+  const targets = await discoverTargets()
+  const conns = new Map()
+  for (const t of targets) {
+    const key = `${t.connectionId || ''}::${t.label || ''}`
+    if (!conns.has(key)) conns.set(key, { key, connectionId: t.connectionId, label: t.label, kind: t.kind, agents: [] })
+    conns.get(key).agents.push(t)
+  }
+  const groups = Array.from(conns.values()).map(g => ({ ...g, _state: { seen: new Map(), perAgent: [] } }))
+  await Promise.all(
+    groups.map(async g => {
+      for (const t of g.agents) {
+        let res = null
+        try {
+          res = await callPluginApi({ connectionId: t.connectionId, routeProfile: t.routeProfile, agent: t.agent }, rest, withAgent('/boards', t.agent))
+        } catch (err) {
+          res = null
+        }
+        const boards = (res && Array.isArray(res.boards) && res.boards) || []
+        g._state.perAgent.push({ target: t, handle: t.handle, agent: t.agent, ok: Boolean(res && res.ok), boards })
+        for (const b of boards) {
+          if (!b || !b.id) continue
+          if (!g._state.seen.has(b.id)) g._state.seen.set(b.id, b)
+        }
+      }
+    })
+  )
+  return groups.map(g => {
+    const assigned = g._state.perAgent.map(pa => ({ ...pa, boards: [] }))
+    for (const b of g._state.seen.values()) {
+      const scoped = Array.isArray(b.agents) ? b.agents.filter(x => x && x !== '*') : []
+      let dest = null
+      if (scoped.length) dest = assigned.find(pa => scoped.includes(pa.agent)) || assigned[0]
+      else dest = assigned.find(pa => pa.agent === 'default') || assigned[0]
+      if (dest) dest.boards.push(b)
+    }
+    const ordered = assigned
+      .filter(pa => pa.boards.length > 0 || pa.ok)
+      .map((pa, idx) => ({ ...pa, idx }))
+      .sort((a, b) => (a.agent === 'default' ? 0 : 1) - (b.agent === 'default' ? 0 : 1) || a.idx - b.idx)
+    return { key: g.key, connectionId: g.connectionId, label: g.label || 'Local', agents: ordered }
+  })
+}
+
 function shorten(text, n) {
   const t = String(text)
   return t.length > n ? `${t.slice(0, n - 1)}…` : t
@@ -858,19 +953,16 @@ function SectionBody({ section, src, openExternal, onOpenDetail, onOpenTab, capp
   return jsx(MarkdownSection, { section, src, openExternal, capped })
 }
 
-function DetailModal({ rest, boardId, detail, onClose, openExternal }) {
+function DetailModal({ rest, api, boardId, detail, onClose, openExternal }) {
   const agent = useAgentProfile()
+  const call = api || ((path, opts) => rest(withAgent(path, agent), opts))
   const detailParams = detail ? detail.params || (detail.param || detail.value !== undefined ? { [detail.param || 'id']: detail.value } : {}) : {}
   const detailQs = Object.entries(detailParams)
     .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
     .join('&')
   const q = useQuery({
     queryKey: ['boards', 'source', boardId, detail && detail.source, detailQs, agent || ''],
-    queryFn: () => {
-      return rest(
-        withAgent(`/source?board=${encodeURIComponent(boardId)}&name=${encodeURIComponent(detail.source)}${detailQs ? `&${detailQs}` : ''}`, agent)
-      )
-    },
+    queryFn: () => call(`/source?board=${encodeURIComponent(boardId)}&name=${encodeURIComponent(detail.source)}${detailQs ? `&${detailQs}` : ''}`),
     enabled: Boolean(detail),
     staleTime: 30000,
     retry: 1
@@ -1139,11 +1231,13 @@ function TabbedBody({ board, sources, openExternal, tab, setTab, rest, boardId }
   ] })
 }
 
-function BoardPage({ rest, openExternal, boardId }) {
+function BoardPage({ rest, openExternal, boardId, target }) {
   const agent = useAgentProfile()
+  const api = targetApi(target, rest, agent)
+  const queryKeyAgent = target ? `${target.connectionId || ''}:${target.routeProfile || ''}` : agent || ''
   const query = useQuery({
-    queryKey: ['boards', 'run', boardId, agent || ''],
-    queryFn: () => rest(withAgent(`/run?board=${encodeURIComponent(boardId)}`, agent)),
+    queryKey: ['boards', 'run', boardId, queryKeyAgent],
+    queryFn: () => api(`/run?board=${encodeURIComponent(boardId)}`),
     refetchInterval: q => {
       const sec = q?.state?.data?.board?.refreshSeconds
       return (Number(sec) || 60) * 1000
@@ -1333,10 +1427,11 @@ function BoardPage({ rest, openExternal, boardId }) {
       style: { marginTop: 16, fontSize: 11, color: C.tertiary },
       children: `Board definition: <hermes home>/boards/${boardId}.json · refreshes every ${board.refreshSeconds || 60} s while open`
     }),
-    jsx(DetailModal, { rest, boardId, detail, onClose: () => setDetail(null), openExternal }),
+    jsx(DetailModal, { rest, api, boardId, detail, onClose: () => setDetail(null), openExternal }),
     editing
       ? jsx(BoardEditor, {
           rest,
+          api,
           mode: 'edit',
           boardId,
           onClose: () => setEditing(false),
@@ -1346,11 +1441,13 @@ function BoardPage({ rest, openExternal, boardId }) {
     confirmDelete
       ? jsx(DeleteBoardDialog, {
           rest,
+          api,
           boardId,
           title: board.title || boardId,
           onClose: () => setConfirmDelete(false),
           onDeleted: () => {
             setConfirmDelete(false)
+            refreshBoardNav()
             host.navigate('/boards')
           }
         })
@@ -1386,11 +1483,12 @@ const fieldStyle = {
   outline: 'none'
 }
 
-function BoardEditor({ rest, mode, boardId, onClose, onSaved }) {
+function BoardEditor({ rest, api, mode, boardId, onClose, onSaved }) {
+  const call = api || ((path, opts) => rest(path, opts))
   const isNew = mode === 'create'
   const q = useQuery({
     queryKey: ['boards', 'file', boardId],
-    queryFn: () => rest(`/board?id=${encodeURIComponent(boardId)}`),
+    queryFn: () => call(`/board?id=${encodeURIComponent(boardId)}`),
     enabled: !isNew && Boolean(boardId),
     staleTime: 0,
     retry: 1
@@ -1417,7 +1515,7 @@ function BoardEditor({ rest, mode, boardId, onClose, onSaved }) {
     }
     setSaving(true)
     try {
-      const res = await rest('/board', { method: 'POST', body: { id, text } })
+      const res = await call('/board', { method: 'POST', body: { id, text } })
       if (res && res.ok) {
         setSaved(res)
         haptic('tap')
@@ -1517,14 +1615,15 @@ function BoardEditor({ rest, mode, boardId, onClose, onSaved }) {
   })
 }
 
-function DeleteBoardDialog({ rest, boardId, title, onClose, onDeleted }) {
+function DeleteBoardDialog({ rest, api, boardId, title, onClose, onDeleted }) {
+  const call = api || ((path, opts) => rest(path, opts))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const del = async () => {
     setBusy(true)
     setError('')
     try {
-      const res = await rest(`/board?id=${encodeURIComponent(boardId)}`, { method: 'DELETE' })
+      const res = await call(`/board?id=${encodeURIComponent(boardId)}`, { method: 'DELETE' })
       if (res && res.ok) {
         haptic('tap')
         try {
@@ -1568,30 +1667,30 @@ function DeleteBoardDialog({ rest, boardId, title, onClose, onDeleted }) {
 function BoardsIndexPage({ rest, openExternal }) {
   const agent = useAgentProfile()
   const query = useQuery({
-    queryKey: ['boards', 'list', agent || ''],
-    queryFn: () => rest(withAgent('/boards', agent)),
+    queryKey: ['boards', 'all', agent || ''],
+    queryFn: async () => ({ ok: true, groups: await collectAllBoards(rest) }),
     staleTime: 30000
   })
-  const list = (query.data && query.data.boards) || []
-  const dirs = (query.data && query.data.dirs) || []
+  const groups = (query.data && query.data.groups) || []
+  const total = groups.reduce((n, g) => n + g.agents.reduce((m, a) => m + a.boards.length, 0), 0)
   const loading = query.isLoading && !query.data
   const [editor, setEditor] = useState(null)
   const [toDelete, setToDelete] = useState(null)
 
-  const header = jsxs('div', { style: { display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 16 }, children: [
+  const header = jsxs('div', { style: { display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 18 }, children: [
     jsx('div', {
       style: { width: 36, height: 36, borderRadius: 9, display: 'grid', placeItems: 'center', background: C.softBg, border: `1px solid ${C.stroke}`, color: C.accent },
       children: jsx(Codicon, { name: 'dashboard', size: 19 })
     }),
     jsxs('div', { style: { flex: '1 1 220px', minWidth: 200 }, children: [
       jsx('div', { style: { fontSize: 20, fontWeight: 650, color: C.primary, letterSpacing: '-0.01em' }, children: 'Boards' }),
-      jsx('div', { style: { fontSize: 12, color: C.tertiary, marginTop: 2 }, children: 'Dashboards defined as JSON files in the boards folder' })
+      jsx('div', { style: { fontSize: 12.5, color: C.tertiary, marginTop: 3 }, children: 'Every board across your VMs, hosts and agents' })
     ] }),
     jsx('div', { style: { marginLeft: 'auto' }, children: jsx(Button, {
       variant: 'default',
       size: 'xs',
       type: 'button',
-      onClick: () => setEditor({ mode: 'create' }),
+      onClick: () => setEditor({ mode: 'create', target: null }),
       children: jsxs('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 4 }, children: [
         jsx(Codicon, { key: 'ic', name: 'add', size: 12 }),
         'New board'
@@ -1602,69 +1701,84 @@ function BoardsIndexPage({ rest, openExternal }) {
   if (loading) {
     return jsxs('div', { style: { height: '100%', overflowY: 'auto', padding: '24px 28px 40px' }, children: [
       header,
-      jsxs('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 14 }, children: [
-        jsx(Skeleton, { style: { height: 96, borderRadius: 10 } }),
-        jsx(Skeleton, { style: { height: 96, borderRadius: 10 } })
+      jsxs('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 14 }, children: [
+        jsx(Skeleton, { style: { height: 120, borderRadius: 12 } }),
+        jsx(Skeleton, { style: { height: 120, borderRadius: 12 } }),
+        jsx(Skeleton, { style: { height: 120, borderRadius: 12 } })
       ] })
     ] })
   }
 
+  const renderCard = (b, a, g) => {
+    const target = { connectionId: g.connectionId, routeProfile: a.target.routeProfile, agent: a.agent, label: g.label, handle: a.handle }
+    const route = routeForBoard(target, b.id)
+    return jsx(HoverRow, {
+      onActivate: () => host.navigate(route),
+      style: { ...cardStyle, height: '100%', width: '100%', flexDirection: 'column', alignItems: 'stretch', gap: 8, padding: '16px 18px' },
+      children: hover => jsxs('div', { style: { display: 'flex', alignItems: 'flex-start', gap: 10, width: '100%' }, children: [
+        jsx('div', { style: { width: 30, height: 30, borderRadius: 8, display: 'grid', placeItems: 'center', background: C.softBg, border: `1px solid ${C.stroke}`, color: hover ? C.accent : C.secondary }, children: jsx(Codicon, { name: b.icon || 'dashboard', size: 16 }) }),
+        jsxs('div', { style: { flex: '1 1 auto', minWidth: 0, display: 'flex', flexDirection: 'column' }, children: [
+          jsx('div', { style: { fontSize: 13.5, fontWeight: 600, color: hover ? C.accent : C.primary, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }, children: b.title }),
+          jsx('div', { style: { fontSize: 11.5, color: C.tertiary, marginTop: 2, lineHeight: 1.4, overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', minHeight: 30 }, children: b.description || b.id }),
+          jsxs('div', { style: { display: 'flex', gap: 6, marginTop: 'auto', paddingTop: 8 }, children: [
+            jsx(Button, {
+              variant: 'secondary', size: 'xs', type: 'button',
+              onClick: e => { e.stopPropagation(); setEditor({ mode: 'edit', boardId: b.id, target }) },
+              children: jsxs('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 4 }, children: [jsx(Codicon, { key: 'ic', name: 'edit', size: 11 }), 'Edit'] })
+            }),
+            jsx(Button, {
+              variant: 'secondary', size: 'xs', type: 'button',
+              onClick: e => { e.stopPropagation(); setToDelete({ id: b.id, title: b.title, target }) },
+              children: jsxs('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 4 }, children: [jsx(Codicon, { key: 'ic', name: 'trash', size: 11 }), 'Delete'] })
+            })
+          ] })
+        ] })
+      ] })
+    }, `board-${g.connectionId}-${a.agent}-${b.id}`)
+  }
+
+  const visibleGroups = groups
+    .map(g => ({ ...g, agents: g.agents.filter(a => a.boards.length > 0) }))
+    .filter(g => g.agents.length > 0)
+  const showGroupHeaders = visibleGroups.length > 1 || visibleGroups.some(g => g.agents.length > 1)
+
+  const editorApi = editor ? targetApi(editor.target || null, rest, agent) : null
+  const deleteApi = toDelete ? targetApi(toDelete.target || null, rest, agent) : null
+
   return jsxs('div', { style: { height: '100%', overflowY: 'auto', padding: '24px 28px 40px' }, children: [
     header,
-    list.length === 0
+    total === 0
       ? jsxs('div', { style: { ...cardStyle, fontSize: 13, color: C.secondary, display: 'flex', flexDirection: 'column', gap: 6 }, children: [
           jsx('div', { style: { fontWeight: 600, color: C.primary }, children: 'No boards yet' }),
-          jsx('div', { children: 'Add a JSON file to one of these folders and it shows up here:' }),
-          dirs.length
-            ? dirs.map((d, i) => jsx('code', { key: d, style: { fontSize: 12, color: C.accent }, children: d }))
-            : null
+          jsx('div', { children: 'Use “New board”, or add a JSON file to ~/.hermes/boards/ on any VM.' })
         ] })
-      : jsx('div', {
-          style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 14, alignItems: 'stretch' },
-          children: list.map(b => jsx(HoverRow, {
-            onActivate: () => host.navigate(`/boards/${b.id}`),
-            style: { ...cardStyle, height: '100%', width: '100%', flexDirection: 'column', alignItems: 'stretch', gap: 8, padding: '16px 18px' },
-            children: hover => jsxs('div', { style: { display: 'flex', alignItems: 'flex-start', gap: 10, width: '100%' }, children: [
-              jsx('div', { style: { width: 30, height: 30, borderRadius: 8, display: 'grid', placeItems: 'center', background: C.softBg, border: `1px solid ${C.stroke}`, color: hover ? C.accent : C.secondary }, children: jsx(Codicon, { name: b.icon || 'dashboard', size: 16 }) }),
-              jsxs('div', { style: { flex: '1 1 auto', minWidth: 0, display: 'flex', flexDirection: 'column' }, children: [
-                jsx('div', { style: { fontSize: 13.5, fontWeight: 600, color: hover ? C.accent : C.primary, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }, children: b.title }),
-                jsx('div', { style: { fontSize: 11.5, color: C.tertiary, marginTop: 2, lineHeight: 1.4, overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', minHeight: 30 }, children: b.description || b.id }),
-                jsxs('div', { style: { display: 'flex', gap: 6, marginTop: 'auto', paddingTop: 8 }, children: [
-                  jsx(Button, {
-                    variant: 'secondary',
-                    size: 'xs',
-                    type: 'button',
-                    onClick: e => {
-                      e.stopPropagation()
-                      setEditor({ mode: 'edit', boardId: b.id })
-                    },
-                    children: jsxs('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 4 }, children: [
-                      jsx(Codicon, { key: 'ic', name: 'edit', size: 11 }),
-                      'Edit'
-                    ] })
-                  }),
-                  jsx(Button, {
-                    variant: 'secondary',
-                    size: 'xs',
-                    type: 'button',
-                    onClick: e => {
-                      e.stopPropagation()
-                      setToDelete({ id: b.id, title: b.title })
-                    },
-                    children: jsxs('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 4 }, children: [
-                      jsx(Codicon, { key: 'ic', name: 'trash', size: 11 }),
-                      'Delete'
-                    ] })
-                  })
+      : visibleGroups.map(g =>
+          jsxs('div', { key: g.key, style: { marginBottom: 22 }, children: [
+            showGroupHeaders
+              ? jsxs('div', { style: { display: 'flex', alignItems: 'baseline', gap: 8, marginBottom: 8 }, children: [
+                  jsx(Codicon, { name: 'server', size: 13, style: { color: C.tertiary, alignSelf: 'center' } }),
+                  jsx('div', { style: { fontSize: 13, fontWeight: 650, color: C.primary }, children: g.label }),
+                  jsx('div', { style: { fontSize: 11.5, color: C.tertiary }, children: `${g.agents.reduce((n, a) => n + a.boards.length, 0)} board${g.agents.reduce((n, a) => n + a.boards.length, 0) === 1 ? '' : 's'}` })
                 ] })
-              ] })
-            ] })
-          }, `board-${b.id}`))
-        }),
-    jsx('div', { style: { marginTop: 16, fontSize: 11, color: C.tertiary }, children: 'Boards live as JSON files in <hermes home>/boards/. Use New board / Edit / Delete here, or edit the file directly.' }),
+              : null,
+            g.agents.map(a =>
+              jsxs('div', { key: `${g.connectionId}-${a.agent}`, style: { marginBottom: 12 }, children: [
+                visibleGroups.some(x => x.agents.length > 1)
+                  ? jsx('div', { style: { fontSize: 10.5, fontWeight: 600, color: C.tertiary, textTransform: 'uppercase', letterSpacing: '0.07em', margin: '2px 0 8px' }, children: a.handle })
+                  : null,
+                jsx('div', {
+                  style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 14, alignItems: 'stretch' },
+                  children: a.boards.map(b => renderCard(b, a, g))
+                })
+              ] }, `${a.agent}`)
+            )
+          ] }, g.key)
+        ),
+    jsx('div', { style: { marginTop: 4, fontSize: 11, color: C.tertiary }, children: 'Boards live as JSON files in <hermes home>/boards/. Use New board / Edit / Delete here, or edit the file directly.' }),
     editor
       ? jsx(BoardEditor, {
           rest,
+          api: editorApi,
           mode: editor.mode,
           boardId: editor.boardId,
           onClose: () => setEditor(null),
@@ -1674,6 +1788,7 @@ function BoardsIndexPage({ rest, openExternal }) {
     toDelete
       ? jsx(DeleteBoardDialog, {
           rest,
+          api: deleteApi,
           boardId: toDelete.id,
           title: toDelete.title,
           onClose: () => setToDelete(null),
@@ -1725,87 +1840,114 @@ export default {
       }
     ])
 
-    // One rail row + route per board, discovered from GET /boards. Late
-    // registrations are fine (the app's contribution store is reactive). At app
-    // boot the gateway may not be connected yet, so retry with backoff and keep
-    // a slow poll to pick up boards added after the plugin loaded.
-    const have = new Map() // board id -> disposers (so a removed board leaves the rail)
-    const removeBoard = id => {
-      const disposers = have.get(id)
+    // Rows for every configured VM/host/agent, with group headers so the
+    // sidebar shows which boards belong to which source. Each board route
+    // carries its (connection, profile, board) so it loads from the right
+    // backend regardless of which agent is focused.
+    const have = new Map() // row key -> disposers (removed rows leave the rail)
+    const removeRow = key => {
+      const disposers = have.get(key)
       if (!disposers) return
-      have.delete(id)
+      have.delete(key)
       for (const dispose of disposers) {
         try {
           dispose()
         } catch (err) {}
       }
     }
-    const registerBoard = b => {
-      if (!b || !b.id || have.has(b.id)) return
+    const addRow = (key, items) => {
+      if (have.has(key)) return
       try {
-        const disposers = [
-          ctx.register({
-            id: `board-nav-${b.id}`,
-            area: SIDEBAR_NAV_AREA,
-            order: 210,
-            data: { path: `/boards/${b.id}`, label: b.title || b.id, codicon: b.icon || 'dashboard' }
-          }),
-          ctx.register({
-            id: `board-page-${b.id}`,
-            area: ROUTES_AREA,
-            data: { path: `/boards/${b.id}` },
-            render: () => jsx(BoardPage, { rest, openExternal, boardId: b.id })
-          }),
-          ctx.register({
-            id: `board-cmd-${b.id}`,
-            area: PALETTE_AREA,
-            data: {
-              id: `boards.open.${b.id}`,
-              label: `Open board: ${b.title || b.id}`,
-              keywords: ['board', 'boards', b.id, b.title || ''],
-              run: () => host.navigate(`/boards/${b.id}`)
-            }
-          })
-        ]
-        have.set(b.id, disposers)
+        have.set(key, items.map(c => ctx.register(c)))
       } catch (err) {}
     }
     let syncSeq = 0
-    const syncBoards = attempt => {
+    const syncBoards = async attempt => {
       const seq = ++syncSeq
-      rest(withAgent('/boards', currentAgent()))
-        .then(res => {
-          if (seq !== syncSeq) return // a newer sync (agent/connection change) superseded this one
-          // Only a real answer prunes rows: an error body or an unexpected shape
-          // (e.g. a profile the backend behind this connection does not serve) must
-          // not wipe the rail while the user switches agents or gateways.
-          const boards = res && res.ok !== false && Array.isArray(res.boards) ? res.boards : null
-          if (!boards) {
-            if (attempt < 8) ctx.setTimeout(() => syncBoards(attempt + 1), Math.min(15000, 1500 * (attempt + 1)))
-            return
+      let groups = []
+      try {
+        groups = await collectAllBoards(rest)
+      } catch (err) {
+        groups = []
+      }
+      if (seq !== syncSeq) return // newer sync superseded this one
+      const visible = groups
+        .map(g => ({ ...g, agents: g.agents.filter(a => a.boards && a.boards.length > 0) }))
+        .filter(g => g.agents.length > 0)
+      const anyOk = groups.some(g => g.agents.some(a => a.ok))
+      if (!anyOk) {
+        // nothing answered (gateway still connecting / profile not served): keep existing rows, retry
+        if (attempt < 8) ctx.setTimeout(() => syncBoards(attempt + 1), Math.min(15000, 1500 * (attempt + 1)))
+        return
+      }
+      const hierarchy = visible.length > 1 || (visible.length === 1 && visible[0].agents.length > 1)
+      const curAgent = currentAgent()
+      let curConn = null
+      try {
+        curConn = host.activeConnectionId ? host.activeConnectionId() : null
+      } catch (err) {}
+      const desired = new Set()
+      let order = 210
+      const add = (key, items) => {
+        desired.add(key)
+        addRow(key, items)
+      }
+      for (const g of visible) {
+        const gslug = slugifyKey(g.connectionId || g.label || 'local')
+        if (hierarchy) {
+          add(`grp-${gslug}`, [
+            { id: `board-grp-${gslug}`, area: SIDEBAR_NAV_AREA, order: order++, data: { path: '/boards', label: g.label, codicon: 'server' } }
+          ])
+        }
+        const multiAgent = g.agents.length > 1
+        for (const a of g.agents) {
+          const aslug = slugifyKey(a.agent)
+          if (hierarchy && multiAgent) {
+            add(`ag-${gslug}-${aslug}`, [
+              { id: `board-ag-${gslug}-${aslug}`, area: SIDEBAR_NAV_AREA, order: order++, data: { path: '/boards', label: `\u00A0\u00A0${a.handle}`, codicon: 'account' } }
+            ])
           }
-          const ids = new Set(boards.map(b => b && b.id).filter(Boolean))
-          for (const id of [...have.keys()]) {
-            if (!ids.has(id)) removeBoard(id)
+          const target = { connectionId: g.connectionId, routeProfile: a.target.routeProfile, agent: a.agent, label: g.label, handle: a.handle }
+          for (const b of a.boards) {
+            const bslug = slugifyKey(b.id)
+            const routePath = routeForBoard(target, b.id)
+            const indent = hierarchy ? (multiAgent ? '\u00A0\u00A0\u00A0\u00A0' : '\u00A0\u00A0') : ''
+            add(`board-${gslug}-${aslug}-${bslug}`, [
+              { id: `board-nav-${gslug}-${aslug}-${bslug}`, area: SIDEBAR_NAV_AREA, order: order++, data: { path: routePath, label: `${indent}${b.title || b.id}`, codicon: b.icon || 'dashboard' } },
+              { id: `board-page-${gslug}-${aslug}-${bslug}`, area: ROUTES_AREA, data: { path: routePath }, render: () => jsx(BoardPage, { rest, openExternal, boardId: b.id, target }) },
+              {
+                id: `board-cmd-${gslug}-${aslug}-${bslug}`,
+                area: PALETTE_AREA,
+                data: {
+                  id: `boards.open.${gslug}.${aslug}.${b.id}`,
+                  label: `Open board: ${b.title || b.id} (${g.label}${multiAgent ? ' · ' + a.handle : ''})`,
+                  keywords: ['board', 'boards', b.id, b.title || '', g.label, a.handle],
+                  run: () => host.navigate(routePath)
+                }
+              }
+            ])
+            const isCurrent = (!g.connectionId || g.connectionId === curConn) && a.target.routeProfile === curAgent
+            if (isCurrent && !hierarchy) {
+              add(`legacy-${bslug}`, [
+                { id: `board-legacy-${bslug}`, area: ROUTES_AREA, data: { path: `/boards/${b.id}` }, render: () => jsx(BoardPage, { rest, openExternal, boardId: b.id }) }
+              ])
+            }
           }
-          for (const b of boards) registerBoard(b)
-          if (boards.length === 0 && attempt < 6) ctx.setTimeout(() => syncBoards(attempt + 1), 2000)
-        })
-        .catch(() => {
-          if (seq !== syncSeq) return
-          if (attempt < 8) ctx.setTimeout(() => syncBoards(attempt + 1), Math.min(15000, 1500 * (attempt + 1)))
-        })
+        }
+      }
+      for (const key of [...have.keys()]) {
+        if (!desired.has(key)) removeRow(key)
+      }
     }
-    refreshBoardNav = () => syncBoards(99)
+    refreshBoardNav = () => {
+      syncBoards(99)
+    }
     syncBoards(0)
     try {
       ctx.setInterval(() => syncBoards(99), 30000)
     } catch (err) {}
-    // Follow the active agent: a board scoped to other agents leaves the rail
-    // (and a scoped board appears) as soon as the user switches agents. Also
-    // follow the gateway connection (switching between gateways re-scopes the
-    // list to another backend) and its socket state (a (re)opened socket may
-    // have missed the first fetch).
+    // Follow the focused agent / gateway so rows stay fresh when the user
+    // switches sessions or connections.
     try {
       const atoms = [host.state && host.state.profile, host.state && host.state.gatewayProfile, host.state && host.state.gateway]
       const unsubs = []

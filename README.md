@@ -306,6 +306,27 @@ next-step actions (built by the Pera Ops agent; merged from its local variant):
   Card-grid (non-tabbed) boards keep the capped scrollers for equal-height
   cards.
 
+## Multi-source sidebar
+
+The sidebar lists boards from every configured VM / host / agent, not just the
+focused one. The plugin reads the app's agent roster (`host.agents()`), fetches
+each agent's `/boards?agent=<profile>` through the Desktop API bridge
+(`connectionId` + `profile`), assigns each board to its owning agent group
+(scoped boards to the agents listed in `agents`; unscoped boards to the
+`default` agent of that connection), and registers:
+
+- a group header row per connection (VM/host label, `server` icon),
+- an agent sub-header row when a connection has boards for more than one agent,
+- one indented board row per board, whose route
+  `/boards/v/<connectionId>/<profile>/<boardId>` loads the board (and its edit /
+  delete / detail actions) from that agent's backend — regardless of which agent
+  is focused. Unscoped single-source setups keep the plain `/boards/<id>` route.
+- The Boards index page mirrors the same grouped layout with per-connection
+  headings and agent sub-headings.
+
+Roster rows without a Desktop bridge (e.g. browser Webapp) fall back to the
+focused agent's boards, so single-source installs behave as before.
+
 ## Styling & typography options
 
 Boards are rendered with a typographic scale (page title, uppercase section labels,
