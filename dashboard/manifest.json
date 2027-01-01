@@ -3,6 +3,6 @@
   "label": "Boards",
   "description": "Generic dashboard boards defined as JSON files (stats, tabs, probes, lists, cards, feed, tables, markdown, links, charts, detail modals)",
   "icon": "LayoutDashboard",
-  "version": "0.9.2",
+  "version": "0.9.3",
   "api": "plugin_api.py"
 }

@@ -1909,7 +1909,7 @@ export default {
           const aslug = slugifyKey(a.agent)
           if (hierarchy && multiAgent) {
             add(`ag-${gslug}-${aslug}`, [
-              { id: `board-ag-${gslug}-${aslug}`, area: SIDEBAR_NAV_AREA, order: order++, data: { path: '/boards', label: `${aLast ? '└─' : '├─'} ${a.handle}`, codicon: 'account' } }
+              { id: `board-ag-${gslug}-${aslug}`, area: SIDEBAR_NAV_AREA, order: order++, data: { path: '/boards', label: `${aLast ? '└─' : '├─'} ${a.handle}`, codicon: 'account ml-2' } }
             ])
           }
           const target = { connectionId: g.connectionId, routeProfile: a.target.routeProfile, agent: a.agent, label: g.label, handle: a.handle }
@@ -1924,8 +1924,14 @@ export default {
             } else if (hierarchy) {
               label = `${bLast ? '└─' : '├─'} ${label}`
             }
+            // Icon indentation: the sidebar nav API has no padding field, but the
+            // icon is rendered through <Codicon name=…> whose class list is
+            // `codicon-${name} ${className}` — a space in the name appends an
+            // app utility class, so the icon itself shifts right per depth level.
+            const icon = b.icon || 'dashboard'
+            const iconIndent = hierarchy ? (multiAgent ? ' ml-3' : ' ml-2') : ''
             add(`board-${gslug}-${aslug}-${bslug}`, [
-              { id: `board-nav-${gslug}-${aslug}-${bslug}`, area: SIDEBAR_NAV_AREA, order: order++, data: { path: routePath, label, codicon: b.icon || 'dashboard' } },
+              { id: `board-nav-${gslug}-${aslug}-${bslug}`, area: SIDEBAR_NAV_AREA, order: order++, data: { path: routePath, label, codicon: `${icon}${iconIndent}` } },
               { id: `board-page-${gslug}-${aslug}-${bslug}`, area: ROUTES_AREA, data: { path: routePath }, render: () => jsx(BoardPage, { rest, openExternal, boardId: b.id, target }) },
               {
                 id: `board-cmd-${gslug}-${aslug}-${bslug}`,

@@ -318,9 +318,8 @@ each agent's `/boards?agent=<profile>` through the Desktop API bridge
 - a group header row per connection (`▾ Hermes VM`, `server` icon),
 - an agent sub-header row when a connection has boards for more than one agent
   (`├─ default` / `└─ portavia`, `account` icon),
-- one tree-labelled board row per board (`│  └─ Portavia Ops`, board icon —
-  tree connectors show depth because the sidebar nav API is flat and has no
-  per-row padding control), whose route
+- one tree-labelled board row per board (`│  └─ Portavia Ops`, board icon),
+  whose route
   `/boards/v/<connectionId>/<profile>/<boardId>` loads the board (and its edit /
   delete / detail actions) from that agent's backend — regardless of which agent
   is focused. Unscoped single-source setups keep the plain `/boards/<id>` route.
@@ -333,6 +332,18 @@ bridge IS present, a target that errors (e.g. “This device” has no Boards
 backend installed) fails that row **instead of** falling back to `ctx.rest` —
 otherwise a device with no plugin would mirror the focused remote's boards and
 duplicate every row.
+
+### Indenting the sidebar icons (plugin-only)
+
+The sidebar nav API is flat (`label`, `codicon`, `path`, `tier`), but the icon
+is rendered through `<Codicon name={codicon} />` whose class list is
+`codicon-${name} <className>` — so passing a codicon string with a trailing app
+utility class (`"clock ml-3"`) renders the icon with that margin. The plugin
+uses this to indent icons by depth: group header `server` (no margin), agent
+sub-header `account ml-2`, boards `ml-2` under a single-agent group and `ml-3`
+under an agent branch, alongside the `▾ / ├─ / └─ / │` tree labels. No Desktop
+app patch is required; if a future app drops those utility classes the label
+tree still shows the hierarchy.
 
 ## Styling & typography options
 
