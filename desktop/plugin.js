@@ -641,16 +641,23 @@ function LinksSection({ section, src, openExternal, capped = true }) {
 // Injecting our own classes (via the codicon name suffix) indents the whole
 // 16px icon box, keeping the icon→title gap identical to the VM row.
 let boardStylesDone = false
+const BOARD_STYLE_CSS = '.hb-i1{margin-left:1.5rem!important}.hb-i2{margin-left:3rem!important}'
 function ensureBoardStyles() {
   if (boardStylesDone) return
-  boardStylesDone = true
   try {
-    if (typeof document === 'undefined' || !document.head) return
-    if (document.getElementById('hermes-boards-nav-style')) return
-    const style = document.createElement('style')
-    style.id = 'hermes-boards-nav-style'
-    style.textContent = '.hb-i1{margin-left:1.5rem!important}.hb-i2{margin-left:3rem!important}'
-    document.head.appendChild(style)
+    if (typeof document === 'undefined') return
+    const host = document.head || document.documentElement
+    if (!host) return
+    let style = document.getElementById('hermes-boards-nav-style')
+    if (!style) {
+      style = document.createElement('style')
+      style.id = 'hermes-boards-nav-style'
+      style.textContent = BOARD_STYLE_CSS
+      host.appendChild(style)
+    } else if (style.textContent !== BOARD_STYLE_CSS) {
+      style.textContent = BOARD_STYLE_CSS
+    }
+    boardStylesDone = true
   } catch (err) {}
 }
 
@@ -1952,6 +1959,7 @@ export default {
     }
     let lastVisible = []
     const renderVisibleRows = visible => {
+      ensureBoardStyles()
       lastVisible = visible
       const hierarchy = visible.length > 1 || (visible.length === 1 && visible[0].agents.length > 1)
       const collapsedMap = readCollapsed()
@@ -1988,7 +1996,7 @@ export default {
           if (hierarchy && multiAgent) {
             const agId = `board-ag-${gslug}-${aslug}`
             add(`ag-${gslug}-${aslug}`, [
-              { id: agId, area: SIDEBAR_NAV_AREA, order: order++, data: { path: '/boards', label: a.handle, codicon: 'account hb-i1' } }
+              { id: agId, area: SIDEBAR_NAV_AREA, order: order++, data: { path: '/boards', label: a.handle, codicon: 'account hb-i1 ml-3.5' } }
             ])
             if (collapsed) hidden.push(`${ID}:${agId}`)
           }
@@ -2003,7 +2011,7 @@ export default {
             // agent sit where the agent title starts (~2.5rem). The icon→title
             // gap is the row's own gap, so a board title reads exactly like a
             // VM title, just pushed right.
-            const iconIndent = hierarchy ? (multiAgent ? ' hb-i2' : ' hb-i1') : ''
+            const iconIndent = hierarchy ? (multiAgent ? ' hb-i2 ml-3.5' : ' hb-i1 ml-3.5') : ''
             const navId = `board-nav-${gslug}-${aslug}-${bslug}`
             add(`board-${gslug}-${aslug}-${bslug}`, [
               { id: navId, area: SIDEBAR_NAV_AREA, order: order++, data: { path: routePath, label, codicon: `${icon}${iconIndent}` } },
