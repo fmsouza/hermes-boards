@@ -345,16 +345,16 @@ The sidebar nav API is flat (`label`, `codicon`, `path`, `tier`), but the icon
 is rendered through `<Codicon name={codicon} />` whose class list is
 `codicon-${name} <className>` — so passing a codicon string with trailing app
 utility classes renders the icon with that margin/padding. The plugin indents
-icons by depth (no tree characters in labels). The nav row is `8px padding +
-16px icon (size-4) + 8px gap + title`, so one level is exactly 24px: the plugin
-injects a tiny `<style id="hermes-boards-nav-style">` with `.hb-i1 { margin-left:
-1.5rem }` and `.hb-i2 { margin-left: 3rem }`, and suffixes the codicon name
-(`"pulse hb-i2"`) so the whole 16px icon box shifts while the icon→title gap
-stays the VM row's. Group header `server` (no offset); agent sub-header and
-boards under a single-agent group `… hb-i1` (icon sits at the VM title's x);
-boards under an agent branch `… hb-i2` (icon sits at the agent title's x).
+icons by depth (no tree characters in labels), implemented with injected CSS
+(`<style id="hermes-boards-nav-style">`) because the app's portal shell renders
+plugin rail rows as `button.portal-nav-row > span.portal-nav-row-icon +
+span.portal-nav-row-label` (padding 8px + 16px icon + 10px gap at full width).
+Each nesting level indents the row's **icon wrapper** by `calc((var(--nav-glyph-size)
++ (1rem - .375rem * var(--nav-p))) * level)` — 26px at full width, tracking the
+rail's collapse animation — so the child icon starts at the parent title's x and
+the row keeps its own icon→title gap. Rows are matched by `aria-label` inside
+`[data-slot="rail-plugins"]` (classic shell: `button[data-tour="sidebar-nav-boards:…"]`).
 No Desktop app patch is required.
-
 ## Styling & typography options
 
 Boards are rendered with a typographic scale (page title, uppercase section labels,

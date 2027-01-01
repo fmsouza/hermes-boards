@@ -640,25 +640,31 @@ function LinksSection({ section, src, openExternal, capped = true }) {
 // 16px icon (size-4) + 8px gap + title, so each nesting level is 24px (1.5rem).
 // Injecting our own classes (via the codicon name suffix) indents the whole
 // 16px icon box, keeping the icon→title gap identical to the VM row.
-let boardStylesDone = false
-const BOARD_STYLE_CSS = '.hb-i1{margin-left:1.5rem!important}.hb-i2{margin-left:3rem!important}'
-function ensureBoardStyles() {
-  if (boardStylesDone) return
+// Sidebar row indentation. The app's portal shell renders plugin rail rows as
+// `button.portal-nav-row > span.portal-nav-row-icon + span.portal-nav-row-label`
+// (padding 8px + 16px icon + 10px gap at full width), so one nesting level is
+// `icon + gap`. Indent the row's icon WRAPPER by that amount (which moves the
+// label too) via CSS targeted at the row; the icon itself is left untouched so
+// its pixel/tabler twin still resolves. Classic-shell rows use data-tour ids.
+let navStyleEl = null
+function applyNavIndentCss(css) {
   try {
     if (typeof document === 'undefined') return
-    const host = document.head || document.documentElement
-    if (!host) return
-    let style = document.getElementById('hermes-boards-nav-style')
-    if (!style) {
-      style = document.createElement('style')
-      style.id = 'hermes-boards-nav-style'
-      style.textContent = BOARD_STYLE_CSS
-      host.appendChild(style)
-    } else if (style.textContent !== BOARD_STYLE_CSS) {
-      style.textContent = BOARD_STYLE_CSS
+    if (!navStyleEl || !navStyleEl.isConnected) {
+      navStyleEl = document.getElementById('hermes-boards-nav-style')
+      if (!navStyleEl) {
+        const host = document.head || document.documentElement
+        if (!host) return
+        navStyleEl = document.createElement('style')
+        navStyleEl.id = 'hermes-boards-nav-style'
+        host.appendChild(navStyleEl)
+      }
     }
-    boardStylesDone = true
+    if (navStyleEl.textContent !== css) navStyleEl.textContent = css
   } catch (err) {}
+}
+function cssAttr(value) {
+  return String(value == null ? '' : value).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, ' ')
 }
 
 const COLLAPSED_KEY = 'boards.collapsedGroups'
@@ -1871,7 +1877,6 @@ export default {
   id: ID,
   name: 'Boards',
   register(ctx) {
-    ensureBoardStyles()
     const rest = (path, opts) => ctx.rest(path, opts)
     const openExternal = url => {
       try {
@@ -1959,7 +1964,6 @@ export default {
     }
     let lastVisible = []
     const renderVisibleRows = visible => {
-      ensureBoardStyles()
       lastVisible = visible
       const hierarchy = visible.length > 1 || (visible.length === 1 && visible[0].agents.length > 1)
       const collapsedMap = readCollapsed()
@@ -1970,6 +1974,7 @@ export default {
       } catch (err) {}
       const desired = new Set()
       const hidden = []
+      const navRows = [] // { id, label, level, parentKey, hidden } for indent CSS
       let order = 210
       const add = (key, items, label) => {
         desired.add(key)
@@ -1996,8 +2001,9 @@ export default {
           if (hierarchy && multiAgent) {
             const agId = `board-ag-${gslug}-${aslug}`
             add(`ag-${gslug}-${aslug}`, [
-              { id: agId, area: SIDEBAR_NAV_AREA, order: order++, data: { path: '/boards', label: a.handle, codicon: 'account hb-i1 ml-3.5' } }
+              { id: agId, area: SIDEBAR_NAV_AREA, order: order++, data: { path: '/boards', label: a.handle, codicon: 'account' } }
             ])
+            navRows.push({ id: `ag-${gslug}-${aslug}`, navId: agId, label: a.handle, level: 1, hidden: collapsed, parentKey: `grp-${gslug}` })
             if (collapsed) hidden.push(`${ID}:${agId}`)
           }
           const target = { connectionId: g.connectionId, routeProfile: a.target.routeProfile, agent: a.agent, label: g.label, handle: a.handle }
@@ -2006,15 +2012,14 @@ export default {
             const routePath = routeForBoard(target, b.id)
             const label = b.title || b.id
             const icon = b.icon || 'dashboard'
-            // VM row = icon + gap + title. Child rows are shifted so their ICON
-            // sits where the parent TITLE starts (~1.25rem); boards under an
-            // agent sit where the agent title starts (~2.5rem). The icon→title
-            // gap is the row's own gap, so a board title reads exactly like a
-            // VM title, just pushed right.
-            const iconIndent = hierarchy ? (multiAgent ? ' hb-i2 ml-3.5' : ' hb-i1 ml-3.5') : ''
+            // Nesting levels: a board under a single-agent VM aligns with the VM
+            // title (level 1); a board under an agent aligns with the agent
+            // title (level 2). The row's icon wrapper is indented, keeping the
+            // row's own icon→title gap exactly like the VM row.
+            const level = hierarchy ? (multiAgent ? 2 : 1) : 0
             const navId = `board-nav-${gslug}-${aslug}-${bslug}`
             add(`board-${gslug}-${aslug}-${bslug}`, [
-              { id: navId, area: SIDEBAR_NAV_AREA, order: order++, data: { path: routePath, label, codicon: `${icon}${iconIndent}` } },
+              { id: navId, area: SIDEBAR_NAV_AREA, order: order++, data: { path: routePath, label, codicon: icon } },
               { id: `board-page-${gslug}-${aslug}-${bslug}`, area: ROUTES_AREA, data: { path: routePath }, render: () => jsx(BoardPage, { rest, openExternal, boardId: b.id, target }) },
               {
                 id: `board-cmd-${gslug}-${aslug}-${bslug}`,
@@ -2027,6 +2032,7 @@ export default {
                 }
               }
             ])
+            navRows.push({ id: `board-${gslug}-${aslug}-${bslug}`, navId, label, level, hidden: collapsed, parentKey: multiAgent ? `ag-${gslug}-${aslug}` : `grp-${gslug}` })
             if (collapsed) hidden.push(`${ID}:${navId}`)
             const isCurrent = (!g.connectionId || g.connectionId === curConn) && a.target.routeProfile === curAgent
             if (isCurrent && !hierarchy) {
@@ -2037,6 +2043,29 @@ export default {
           }
         }
       }
+      // Indent CSS: one level = glyph + row gap (26px at full rail width) and it
+      // tracks the rail's collapse animation through --nav-p/--nav-glyph-size.
+      const counts = {}
+      for (const row of navRows) counts[row.label] = (counts[row.label] || 0) + 1
+      let visibleIdx = 0
+      let css = ''
+      const indentOf = level =>
+        `calc((var(--nav-glyph-size,1rem) + (1rem - .375rem * var(--nav-p,1))) * ${level})`
+      for (const row of navRows) {
+        if (!row.hidden) visibleIdx++
+        if (!row.level || row.hidden) continue
+        const ind = indentOf(row.level)
+        // classic shell: the row carries data-tour="sidebar-nav-<contribution id>"
+        css += `button[data-tour="sidebar-nav-${ID}:${cssAttr(row.navId)}"]>.codicon{margin-left:${ind}!important}`
+        // portal shell: row button has aria-label = label; the icon wrapper moves
+        const attr = `[aria-label="${cssAttr(row.label)}"]`
+        if (counts[row.label] === 1) {
+          css += `[data-slot="rail-plugins"]>button.portal-nav-row${attr}>.portal-nav-row-icon{margin-inline-start:${ind}!important}`
+        } else {
+          css += `[data-slot="rail-plugins"]>button.portal-nav-row:nth-child(${visibleIdx})${attr}>.portal-nav-row-icon{margin-inline-start:${ind}!important}`
+        }
+      }
+      applyNavIndentCss(css)
       setHiddenRows(hidden)
       for (const key of [...have.keys()]) {
         if (!desired.has(key)) removeRow(key)
