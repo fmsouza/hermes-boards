@@ -1,6 +1,6 @@
 name: boards
 label: Boards
-version: 0.9.3
+version: 0.9.4
 description: >-
   Generic dashboard boards for Hermes. A board is a JSON file in
   <hermes home>/boards/<id>.json: stats + sections (probes, lists, cards,

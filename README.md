@@ -315,11 +315,14 @@ each agent's `/boards?agent=<profile>` through the Desktop API bridge
 (scoped boards to the agents listed in `agents`; unscoped boards to the
 `default` agent of that connection), and registers:
 
-- a group header row per connection (`▾ Hermes VM`, `server` icon),
+- a group header row per connection with a collapse toggle at the row end
+  (`Hermes VM  ▾` / `Hermes VM  ▸`, `server` icon) — clicking the row toggles
+  that VM's rows (state persisted in `localStorage` `boards.collapsedGroups`;
+  the header contributes a tiny `/boards/group/<slug>` route that flips the
+  state and returns to the Boards index),
 - an agent sub-header row when a connection has boards for more than one agent
-  (`├─ default` / `└─ portavia`, `account` icon),
-- one tree-labelled board row per board (`│  └─ Portavia Ops`, board icon),
-  whose route
+  (`default` / `portavia`, `account` icon),
+- one board row per board (plain title, board icon), whose route
   `/boards/v/<connectionId>/<profile>/<boardId>` loads the board (and its edit /
   delete / detail actions) from that agent's backend — regardless of which agent
   is focused. Unscoped single-source setups keep the plain `/boards/<id>` route.
@@ -337,13 +340,13 @@ duplicate every row.
 
 The sidebar nav API is flat (`label`, `codicon`, `path`, `tier`), but the icon
 is rendered through `<Codicon name={codicon} />` whose class list is
-`codicon-${name} <className>` — so passing a codicon string with a trailing app
-utility class (`"clock ml-3"`) renders the icon with that margin. The plugin
-uses this to indent icons by depth: group header `server` (no margin), agent
-sub-header `account ml-2`, boards `ml-2` under a single-agent group and `ml-3`
-under an agent branch, alongside the `▾ / ├─ / └─ / │` tree labels. No Desktop
-app patch is required; if a future app drops those utility classes the label
-tree still shows the hierarchy.
+`codicon-${name} <className>` — so passing a codicon string with trailing app
+utility classes renders the icon with that margin/padding. The plugin indents
+icons by depth (no tree characters in labels): group header `server` (no
+offset), agent sub-header `account ml-3`, boards `ml-3 pl-1.5` under a
+single-agent group and `ml-3 pl-3` under an agent branch. `ml-*`/`pl-*` are
+real Tailwind utilities in the app CSS; if a future app drops them the offsets
+degrade to zero without breaking anything. No Desktop app patch is required.
 
 ## Styling & typography options
 

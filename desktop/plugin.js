@@ -635,6 +635,38 @@ function LinksSection({ section, src, openExternal, capped = true }) {
   })
 }
 
+const COLLAPSED_KEY = 'boards.collapsedGroups'
+
+function readCollapsed() {
+  try {
+    return JSON.parse(localStorage.getItem(COLLAPSED_KEY)) || {}
+  } catch (err) {
+    return {}
+  }
+}
+
+function toggleCollapsed(groupSlug) {
+  const cur = readCollapsed()
+  if (cur[groupSlug]) delete cur[groupSlug]
+  else cur[groupSlug] = true
+  try {
+    localStorage.setItem(COLLAPSED_KEY, JSON.stringify(cur))
+  } catch (err) {}
+}
+
+/** Route target for a VM/host group header row: clicking it toggles that
+ *  group's collapse state (persisted) and returns to the Boards index. */
+function ToggleGroupPage({ groupSlug }) {
+  useEffect(() => {
+    toggleCollapsed(groupSlug)
+    try {
+      refreshBoardNav()
+    } catch (err) {}
+    host.navigate('/boards')
+  }, [groupSlug])
+  return null
+}
+
 function currentAgent() {
   try {
     const v = host.state && host.state.profile && typeof host.state.profile.get === 'function' ? host.state.profile.get() : undefined
@@ -1895,41 +1927,38 @@ export default {
         desired.add(key)
         addRow(key, items)
       }
+      const collapsedMap = readCollapsed()
       for (const g of visible) {
         const gslug = slugifyKey(g.connectionId || g.label || 'local')
+        const collapsed = Boolean(hierarchy && collapsedMap[gslug])
         if (hierarchy) {
           add(`grp-${gslug}`, [
-            { id: `board-grp-${gslug}`, area: SIDEBAR_NAV_AREA, order: order++, data: { path: '/boards', label: `▾ ${g.label}`, codicon: 'server' } }
+            { id: `board-grp-${gslug}`, area: SIDEBAR_NAV_AREA, order: order++, data: { path: `/boards/group/${encodeURIComponent(gslug)}`, label: `${g.label}  ${collapsed ? '▸' : '▾'}`, codicon: 'server' } },
+            { id: `board-grp-toggle-${gslug}`, area: ROUTES_AREA, data: { path: `/boards/group/${encodeURIComponent(gslug)}` }, render: () => jsx(ToggleGroupPage, { groupSlug: gslug }) }
           ])
         }
+        if (collapsed) continue
         const multiAgent = g.agents.length > 1
         for (let ai = 0; ai < g.agents.length; ai++) {
           const a = g.agents[ai]
-          const aLast = ai === g.agents.length - 1
           const aslug = slugifyKey(a.agent)
           if (hierarchy && multiAgent) {
             add(`ag-${gslug}-${aslug}`, [
-              { id: `board-ag-${gslug}-${aslug}`, area: SIDEBAR_NAV_AREA, order: order++, data: { path: '/boards', label: `${aLast ? '└─' : '├─'} ${a.handle}`, codicon: 'account ml-2' } }
+              { id: `board-ag-${gslug}-${aslug}`, area: SIDEBAR_NAV_AREA, order: order++, data: { path: '/boards', label: a.handle, codicon: 'account ml-3' } }
             ])
           }
           const target = { connectionId: g.connectionId, routeProfile: a.target.routeProfile, agent: a.agent, label: g.label, handle: a.handle }
-          for (let bi = 0; bi < a.boards.length; bi++) {
-            const b = a.boards[bi]
-            const bLast = bi === a.boards.length - 1
+          for (const b of a.boards) {
             const bslug = slugifyKey(b.id)
             const routePath = routeForBoard(target, b.id)
-            let label = b.title || b.id
-            if (hierarchy && multiAgent) {
-              label = `${aLast ? '\u00A0\u00A0\u00A0' : '│\u00A0\u00A0'}${bLast ? '└─' : '├─'} ${label}`
-            } else if (hierarchy) {
-              label = `${bLast ? '└─' : '├─'} ${label}`
-            }
+            const label = b.title || b.id
             // Icon indentation: the sidebar nav API has no padding field, but the
             // icon is rendered through <Codicon name=…> whose class list is
-            // `codicon-${name} ${className}` — a space in the name appends an
-            // app utility class, so the icon itself shifts right per depth level.
+            // `codicon-${name} ${className}` — a space in the name appends app
+            // utility classes, so the icon itself shifts right per depth level
+            // (ml-3 + pl-* are real utilities in the app CSS).
             const icon = b.icon || 'dashboard'
-            const iconIndent = hierarchy ? (multiAgent ? ' ml-3' : ' ml-2') : ''
+            const iconIndent = hierarchy ? (multiAgent ? ' ml-3 pl-3' : ' ml-3 pl-1.5') : ''
             add(`board-${gslug}-${aslug}-${bslug}`, [
               { id: `board-nav-${gslug}-${aslug}-${bslug}`, area: SIDEBAR_NAV_AREA, order: order++, data: { path: routePath, label, codicon: `${icon}${iconIndent}` } },
               { id: `board-page-${gslug}-${aslug}-${bslug}`, area: ROUTES_AREA, data: { path: routePath }, render: () => jsx(BoardPage, { rest, openExternal, boardId: b.id, target }) },
