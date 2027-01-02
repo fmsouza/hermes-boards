@@ -160,6 +160,27 @@
           "render": "markdown"
         }
       }
+    },
+    {
+      "tab": "roadmap",
+      "title": "Done epics",
+      "subtitle": "finished epics \u2014 click to show or hide their cards",
+      "icon": "archive",
+      "type": "cards",
+      "source": "overview",
+      "path": "derived.epic_closed_rows",
+      "wide": true,
+      "collapsible": true,
+      "collapsed": true,
+      "empty": "No finished epics yet.",
+      "item": {
+        "detail": {
+          "source": "epic",
+          "param": "id",
+          "valuePath": "id",
+          "render": "markdown"
+        }
+      }
     }
   ]
 }

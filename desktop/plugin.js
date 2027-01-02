@@ -278,25 +278,59 @@ function Stat({ label, value, hint, tone, onClick }) {
   })
 }
 
-function Card({ title, subtitle, icon, right, children }) {
-  return jsxs('div', {
-    style: { ...cardStyle, height: '100%', display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 },
+function Card({ title, subtitle, icon, right, children, collapsible = false, collapsed = false, onToggle }) {
+  const head = jsxs('div', {
+    role: collapsible ? 'button' : undefined,
+    tabIndex: collapsible ? 0 : undefined,
+    'aria-expanded': collapsible ? !collapsed : undefined,
+    onClick: collapsible && onToggle ? onToggle : undefined,
+    onKeyDown:
+      collapsible && onToggle
+        ? e => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault()
+              onToggle()
+            }
+          }
+        : undefined,
+    style: {
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 8,
+      minHeight: 34,
+      flex: '0 0 auto',
+      cursor: collapsible ? 'pointer' : undefined,
+      userSelect: collapsible ? 'none' : undefined
+    },
     children: [
       jsxs('div', {
-        style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, minHeight: 34, flex: '0 0 auto' },
+        style: { display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 },
         children: [
-          jsxs('div', { style: { display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }, children: [
-            icon ? jsx(Codicon, { key: 'ic', name: icon, size: 13, style: { color: C.tertiary, flex: '0 0 auto' } }) : null,
-            jsxs('div', { style: { minWidth: 0 }, children: [
-              jsx('div', { style: { fontSize: 11, fontWeight: 600, color: C.secondary, textTransform: 'uppercase', letterSpacing: '0.07em', lineHeight: '14px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }, children: title }),
-              subtitle ? jsx('div', { style: { fontSize: 11.5, color: C.tertiary, marginTop: 2, lineHeight: '14px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }, children: subtitle }) : null
-            ] })
-          ] }),
-          right || null
+          collapsible
+            ? jsx('span', { key: 'ch', 'aria-hidden': 'true', style: { fontSize: 11, color: C.tertiary, width: 11, flex: '0 0 auto', lineHeight: '14px' }, children: collapsed ? '▸' : '▾' })
+            : null,
+          !collapsible && icon ? jsx(Codicon, { key: 'ic', name: icon, size: 13, style: { color: C.tertiary, flex: '0 0 auto' } }) : null,
+          jsxs('div', {
+            style: { minWidth: 0 },
+            children: [
+              jsx('div', {
+                style: { fontSize: 11, fontWeight: 600, color: C.secondary, textTransform: 'uppercase', letterSpacing: '0.07em', lineHeight: '14px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
+                children: title
+              }),
+              subtitle
+                ? jsx('div', { style: { fontSize: 11.5, color: C.tertiary, marginTop: 2, lineHeight: '14px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }, children: subtitle })
+                : null
+            ]
+          })
         ]
       }),
-      jsx('div', { style: { flex: '1 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column', minWidth: 0 }, children })
+      right || null
     ]
+  })
+  return jsxs('div', {
+    style: { ...cardStyle, height: collapsed ? 'auto' : '100%', display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0, ...(collapsed ? { paddingBottom: 12 } : {}) },
+    children: [head, collapsed ? null : jsx('div', { style: { flex: '1 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column', minWidth: 0 }, children })]
   })
 }
 
@@ -684,6 +718,21 @@ function toggleCollapsed(groupSlug) {
   try {
     localStorage.setItem(COLLAPSED_KEY, JSON.stringify(cur))
   } catch (err) {}
+}
+
+const COLLAPSED_SECTIONS_KEY = 'boards.collapsedSections'
+
+function readCollapsedSections() {
+  try {
+    const v = JSON.parse(localStorage.getItem(COLLAPSED_SECTIONS_KEY))
+    return v && typeof v === 'object' ? v : {}
+  } catch (err) {
+    return {}
+  }
+}
+
+function sectionCollapseKey(boardId, tab, section, index) {
+  return `${boardId || 'board'}|${tab || ''}|${section && section.title ? section.title : `sec-${index}`}`
 }
 
 /** Route target for a VM/host group header row: clicking it toggles that
@@ -1253,6 +1302,15 @@ function TabbedBody({ board, sources, openExternal, tab, setTab, rest, boardId }
   const [selected, setSelected] = useState(null)
   const [detail, setDetail] = useState(null)
   const [done, setDone] = useState(readDone)
+  const [collapsedSections, setCollapsedSections] = useState(readCollapsedSections)
+  const toggleSection = (key, collapsedNow) => {
+    const next = { ...readCollapsedSections() }
+    next[key] = !collapsedNow
+    setCollapsedSections(next)
+    try {
+      localStorage.setItem(COLLAPSED_SECTIONS_KEY, JSON.stringify(next))
+    } catch (err) {}
+  }
   const toggleDone = key => {
     const next = { ...done }
     if (next[key]) delete next[key]
@@ -1285,18 +1343,36 @@ function TabbedBody({ board, sources, openExternal, tab, setTab, rest, boardId }
         children: [t.label, n ? jsx('span', { key: 'n', style: chip(active ? C.accent : C.tertiary), children: n }) : null]
       }, t.id)
     }) }),
-    jsx('div', { key: 'grid', style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(440px, 100%), 1fr))', columnGap: 28, rowGap: 36, alignItems: 'start' }, children: sections.map(section => {
+    jsx('div', { key: 'grid', style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(440px, 100%), 1fr))', columnGap: 28, rowGap: 36, alignItems: 'start' }, children: sections.map((section, si) => {
       const src = sources[section.source]
       const sub = section.subtitlePath && src && src.ok ? display(pick(src.data, section.subtitlePath)) : section.subtitle || ''
+      const collapsible = Boolean(section.collapsible)
+      const secKey = sectionCollapseKey(boardId, tab, section, si)
+      const collapsed = collapsible && (Object.prototype.hasOwnProperty.call(collapsedSections, secKey) ? Boolean(collapsedSections[secKey]) : Boolean(section.collapsed))
+      const toggle = collapsible ? () => toggleSection(secKey, collapsed) : undefined
       return jsxs('section', { style: { minWidth: 0, gridColumn: section.wide ? '1 / -1' : undefined }, children: [
-        jsxs('div', { key: 'hd', style: { display: 'flex', flexDirection: 'column', minHeight: 42 }, children: [
-          jsx('div', { key: 'h', style: { fontSize: 15, fontWeight: 640, color: C.primary, lineHeight: '20px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }, children: section.title }),
-          jsx('div', { key: 's', style: { fontSize: 12, color: C.tertiary, marginTop: 2, lineHeight: '16px', minHeight: 16, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }, children: sub })
-        ] }),
-        jsx('div', { key: 'b', style: { marginTop: 12 }, children: section.type === 'feed'
-          ? jsx(FeedSection, { section, src, done, onSelect: setSelected, capped: false })
-          : jsx(SectionBody, { section, src, openExternal, onOpenDetail: setDetail, onOpenTab: setTab, capped: false }) })
-      ] }, `${tab}-${section.title}`)
+        jsxs('div', {
+          key: 'hd',
+          role: collapsible ? 'button' : undefined,
+          tabIndex: collapsible ? 0 : undefined,
+          'aria-expanded': collapsible ? !collapsed : undefined,
+          onClick: toggle,
+          onKeyDown: collapsible && toggle ? e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle() } } : undefined,
+          style: { display: 'flex', flexDirection: 'column', minHeight: collapsible && collapsed ? 28 : 42, cursor: collapsible ? 'pointer' : undefined, userSelect: collapsible ? 'none' : undefined },
+          children: [
+            jsxs('div', { key: 'hr', style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }, children: [
+              collapsible ? jsx('span', { key: 'ch', 'aria-hidden': 'true', style: { fontSize: 11, color: C.tertiary, width: 11, flex: '0 0 auto', lineHeight: '20px' }, children: collapsed ? '▸' : '▾' }) : null,
+              jsx('div', { key: 'h', style: { flex: '1 1 auto', minWidth: 0, fontSize: 15, fontWeight: 640, color: C.primary, lineHeight: '20px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }, children: section.title })
+            ] }),
+            jsx('div', { key: 's', style: { fontSize: 12, color: C.tertiary, marginTop: 2, lineHeight: '16px', minHeight: 16, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', paddingLeft: collapsible ? 17 : 0 }, children: sub })
+          ]
+        }),
+        collapsed
+          ? null
+          : jsx('div', { key: 'b', style: { marginTop: 12 }, children: section.type === 'feed'
+              ? jsx(FeedSection, { section, src, done, onSelect: setSelected, capped: false })
+              : jsx(SectionBody, { section, src, openExternal, onOpenDetail: setDetail, onOpenTab: setTab, capped: false }) })
+      ] }, `${tab}-${section.title || si}`)
     }) }),
     jsx(ItemDialog, { key: 'dlg', it: selected, done, profile: board.agentProfile, onToggleDone: toggleDone, onClose: () => setSelected(null), openExternal }),
     jsx(DetailModal, { key: 'detail', rest, boardId, detail, onClose: () => setDetail(null), openExternal })
@@ -1331,6 +1407,15 @@ function BoardPage({ rest, openExternal, boardId, target }) {
   }
 
   const [tab, setTab] = useState(null)
+  const [collapsedSections, setCollapsedSections] = useState(readCollapsedSections)
+  const toggleSection = (key, collapsedNow) => {
+    const next = { ...readCollapsedSections() }
+    next[key] = !collapsedNow
+    setCollapsedSections(next)
+    try {
+      localStorage.setItem(COLLAPSED_SECTIONS_KEY, JSON.stringify(next))
+    } catch (err) {}
+  }
   const tabbed = ok && Array.isArray(board.tabs) && board.tabs.length > 0
   const activeTab = tabbed ? tab || board.tabs[0].id : null
   const [detail, setDetail] = useState(null)
@@ -1477,15 +1562,21 @@ function BoardPage({ rest, openExternal, boardId, target }) {
           children: sections.map((section, i) => {
             const src = section.source ? sources[section.source] : null
             const wide = section.wide === true || String(section.type || '').toLowerCase() === 'table'
+            const collapsible = Boolean(section.collapsible)
+            const secKey = sectionCollapseKey(boardId, activeTab || '', section, i)
+            const collapsed = collapsible && (Object.prototype.hasOwnProperty.call(collapsedSections, secKey) ? Boolean(collapsedSections[secKey]) : Boolean(section.collapsed))
             return jsx(
               'div',
-              { style: wide ? { gridColumn: '1 / -1', minWidth: 0 } : { minWidth: 0 }, children: jsx(Card, {
+              { style: { ...(wide ? { gridColumn: '1 / -1' } : {}), minWidth: 0, ...(collapsed ? { alignSelf: 'start' } : {}) }, children: jsx(Card, {
                 title: section.title || section.source || `Section ${i + 1}`,
                 subtitle: section.subtitlePath && section.source && sources[section.source] && sources[section.source].ok
                   ? display(pick(sources[section.source].data, section.subtitlePath))
                   : section.subtitle || undefined,
                 icon: section.icon || undefined,
                 right: section.source && sources[section.source] ? jsx(Badge, { size: 'xs', variant: 'outline', children: `${sources[section.source].ms || 0} ms` }) : null,
+                collapsible,
+                collapsed,
+                onToggle: collapsible ? () => toggleSection(secKey, collapsed) : undefined,
                 children: jsx(SectionBody, { section, src, openExternal, onOpenDetail: setDetail })
               }) },
               `sec-${i}`

@@ -320,6 +320,7 @@ def _snapshot(force: bool = False) -> dict:
             "state": m.get("state") or "open",
             "open": m.get("open_issues") or 0,
             "closed": m.get("closed_issues") or 0,
+            "closed_at": m.get("closed_at") or "",
             "due_on": m.get("due_on") or "",
             "updated_at": m.get("updated_at") or "",
             "url": m.get("html_url") or f"{gitea.base}/{repo}/milestone/{m.get('id')}",
@@ -525,6 +526,50 @@ def _derive(snap: dict) -> dict:
         })
     epic_rows.sort(key=lambda e: (e.get("order") or 0, -e["open"]))
 
+    # ── finished epics (closed milestones, or milestones with every ticket done)
+    closed_epic_rows = []
+    for m in milestones:
+        op = m.get("open") or 0
+        cl = m.get("closed") or 0
+        state = m.get("state") or "open"
+        if state == "open" and op > 0:
+            continue
+        if op + cl <= 0:
+            continue
+        recs = open_in_ms.get(m.get("id"), [])
+        cl_recs = closed_in_ms.get(m.get("id"), [])
+        total = op + cl
+        pct = round(100.0 * cl / total) if total else 100
+        last_closed = max((r.get("closed_at") or "" for r in cl_recs), default="")
+        closed_at = m.get("closed_at") or last_closed
+        age_txt = f" · closed {_fmt(_age_sec(closed_at))} ago" if closed_at else " · complete"
+        order = _epic_order(m, recs + cl_recs)
+        sub = f"{cl} done" + (f" · {op} still open" if op else "") + age_txt
+        closed_epic_rows.append({
+            "id": m.get("id"),
+            "order": order,
+            "title": m.get("title") or "",
+            "subtitle": sub,
+            "badge": "done",
+            "open": op,
+            "closed": cl,
+            "pct": pct,
+            "doing": 0,
+            "needs": 0,
+            "tone": "muted",
+            "state": state,
+            "closed_at": closed_at,
+            "metrics": [
+                ["Done", str(cl)],
+                ["Open", str(op)],
+                ["State", "closed" if state != "open" else "complete"],
+                ["Closed", f"{_fmt(_age_sec(closed_at))} ago" if closed_at else "—"],
+            ],
+            "spark": _cum_series(cl_recs, 14) if cl_recs else [],
+            "spark_label": "done · last 14d",
+        })
+    closed_epic_rows.sort(key=lambda e: (e.get("order") or 0, e.get("title") or ""))
+
     # ── roadmap forecast (active epics)
     active_epic_ids = {e["id"] for e in epic_rows}
     active_closed = [r for r in closed_recs if r.get("milestone_id") in active_epic_ids]
@@ -604,6 +649,7 @@ def _derive(snap: dict) -> dict:
         "tab_counts": tab_counts,
         "initiative_rows": initiative_rows,
         "epic_rows": epic_rows,
+        "epic_closed_rows": closed_epic_rows,
         "roadmap_forecast": {"text": fc_text},
         "roadmap_burnup": roadmap_burnup,
         "epic_open_chart": epic_open_chart,
@@ -695,13 +741,15 @@ def _cmd_epic(mid: str) -> dict:
     nums = [int(mm.group(1)) for r in op if (mm := re.match(r"R(\d+)\.", r.get("title") or ""))]
     r_step = f"R{min(nums):02d}" if nums else ""
     ms_url = ms.get("url") or f"{web}/{repo}/milestone/{mid_s}"
-    tickets_url = f"{web}/{repo}/issues?state=open&milestone={mid_s}"
+    ticket_state = "open" if open_n else "closed"
+    ticket_n = open_n if open_n else closed_n
+    tickets_url = f"{web}/{repo}/issues?state={ticket_state}&milestone={mid_s}"
     links = [
         {"label": "Open milestone on Gitea", "url": ms_url},
-        {"label": f"Open its {open_n} open tickets on Gitea", "url": tickets_url},
+        {"label": f"Open its {ticket_n} {ticket_state} tickets on Gitea", "url": tickets_url},
     ]
     head_links = [f"[Open milestone on Gitea ↗]({ms_url})",
-                  f"[Open its {open_n} open tickets ↗]({tickets_url})"]
+                  f"[Open its {ticket_n} {ticket_state} tickets ↗]({tickets_url})"]
     if epic_issue:
         head_links.append(f"[Open epic issue #{epic_issue['number']} ↗]({epic_issue['url']})")
     lines = [f"## {ms.get('title') or ''}", "", " · ".join(head_links), ""]

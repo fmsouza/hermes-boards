@@ -130,6 +130,12 @@ Example `sources`:
 - `markdown` shows plain text (from `source`+`path`, or inline `text`) pre-wrapped.
 - `links` uses inline `items` or an array source.
 - `wide: true` spans the full grid width.
+- `collapsible: true` makes the section header a click target with a `▸/▾`
+  chevron that shows or hides the section body; `collapsed: true` sets the
+  default state (e.g. a "Done epics" cards section at the bottom of a roadmap
+  tab, hidden until clicked). The open/closed choice is remembered per browser
+  in `localStorage` `boards.collapsedSections`, keyed by board + tab + section
+  title. Works for every section type in both tabbed and flat boards.
 
 Any source failure shows `ok:false` with its error inside that card instead of
 breaking the board.
